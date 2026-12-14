@@ -172,7 +172,7 @@ function style(){
   ${select('font','主图字体',s.font,[['kai','楷体'],['serif','衬线'],['sans','无衬线']])}
   ${num('heroHeight','桌面高度 vw',18,45)}${num('position','手机焦点 %',0,100)}${num('shade','压暗程度 %',0,90)}${num('radius','图片圆角 px',0,32)}</div></div>`)}</div><div>
   ${panel('首页布局',`<div class="form two">${field('postTitle','文章栏目标题',s.postTitle)}${field('projectTitle','项目栏目标题',s.projectTitle)}${num('limit','文章数量',1,30)}${num('featured','精选项目数量',1,30)}${num('width','内容宽度 px',940,1450)}</div>`)}
-  ${panel('显示选项',`<div class="form">${Object.entries({showHero:'首页主图',showPlane:'纸飞机装饰',showProjects:'精选项目栏',showGithub:'GitHub 链接',showSearch:'站内搜索',showTheme:'明暗模式切换',showDate:'文章日期',showTime:'预计阅读时间'}).map(([k,l])=>toggle(k,l,s[k])).join('')}</div>`)}</div></div>`
+  ${panel('显示选项',`<div class="form">${Object.entries({showHero:'首页主图',showPlane:'纸飞机装饰',showShortcuts:'主图快捷入口',showCategories:'首页文章分类',showProjects:'精选项目栏',showGithub:'GitHub 链接',showSearch:'站内搜索',showTheme:'明暗模式切换',showDate:'文章日期',showTime:'预计阅读时间'}).map(([k,l])=>toggle(k,l,s[k]??true)).join('')}</div>`)}</div></div>`
 }
 const linkrow=(l={})=>`<div class="linkrow"><input aria-label="名称" placeholder="名称" value="${e(l.name)}"><input aria-label="地址" placeholder="https:// 或 /路径" value="${e(l.url)}">${mini('up','ArrowUp','上移')}${mini('down','ArrowDown','下移')}${mini('remove','Trash2','移除')}</div>`
 function links(){

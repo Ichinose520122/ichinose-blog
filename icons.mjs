@@ -1,4 +1,9 @@
 const paths = {
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  book: '<path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/>',
+  boxes: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  feather: '<path d="M3 21 15 9m-9 9 1-7 7-7a4.4 4.4 0 1 1 6 6l-3 3h-4l2 2-2 2-7 1Z"/>',
+  pin: '<path d="M14 3l7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8 16l-5 5"/>',
   search: '<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',
   moon: '<path d="M21 13A9 9 0 0 1 11 3a9.1 9.1 0 1 0 10 10Z"/>',
   sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>',

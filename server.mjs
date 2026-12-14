@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {randomBytes,randomUUID,timingSafeEqual,scrypt} from 'node:crypto'
 import {promisify} from 'node:util'
 import {initial,validate,requireThat as check,markdown,live,nowCN} from './model.mjs'
-import {render} from './render.mjs'
+import {render,searchSite} from './render.mjs'
 import {clientAddress,loginGuard} from './login-guard.mjs'
 const root=fileURLToPath(new URL('.',import.meta.url))
 const home=path.resolve(process.env.DATA_DIR||path.join(root,'data'))
@@ -27,7 +27,15 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=
   CREATE TABLE IF NOT EXISTS buffers(id TEXT PRIMARY KEY,body TEXT,updated TEXT);`)
 const get=(q,...a)=>db.prepare(q).get(...a),all=(q,...a)=>db.prepare(q).all(...a),run=(q,...a)=>db.prepare(q).run(...a)
 run('INSERT OR IGNORE INTO site VALUES(1,1,?)',JSON.stringify(initial))
-const read=()=>{const {rev,body}=get('SELECT * FROM site');return {rev,data:JSON.parse(body)}}
+let cached
+function read(){
+  const {rev}=get('SELECT rev FROM site WHERE id=1')
+  if(cached?.rev!==rev){
+    const {body}=get('SELECT body FROM site WHERE id=1')
+    cached={rev,data:JSON.parse(body)}
+  }
+  return cached
+}
 const user=()=>get('SELECT * FROM owner')
 const digest=async(pass,salt)=>await promisify(scrypt)(pass,salt,64,{N:32768,maxmem:64*1024**2})
 const sessions=new Map(), rates=new Map()
@@ -112,6 +120,11 @@ async function handle(req,res){
   check(req.headers.host===new URL(origin).host,'请使用 '+origin+' 访问',403)
   if(write)check(req.headers.origin===origin&&req.headers['x-ringo']==='1','请求来源无效',403)
   if(route==='/api/session'&&!write)return reply({logged:logged(),setup:!user()&&local})
+  if(route==='/api/search'&&!write){
+    const {data}=read()
+    check(data.settings.showSearch,'搜索未开启',404)
+    return reply(searchSite(data,url.searchParams.get('q')||''))
+  }
   if(route.startsWith('/api/')){
     if(route==='/api/login'&&write){
       throttle('login'+ip,12)
@@ -214,7 +227,7 @@ async function handle(req,res){
     return reply(image.bytes,image.type)
   }
   const {data}=read()
-  const html=render(route,data,slug=>all('SELECT * FROM comments WHERE slug=? AND approved=1 ORDER BY id DESC',slug))
+  const html=render(route,data,slug=>all('SELECT * FROM comments WHERE slug=? AND approved=1 ORDER BY id DESC',slug),url.searchParams)
   if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
   if(req.method==='GET'&&data.settings.stats&&!logged())run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
   return reply(html,types['.html'])

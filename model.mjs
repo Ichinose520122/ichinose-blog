@@ -12,6 +12,7 @@ export const initial={
     about:'这里是林檎手记，一个记录个人项目和游戏日常的小站。\n\n我在维护自己的 Fiora 聊天站。除了发消息，还可以和朋友一起听歌、开一间同步放映室。玩《洛克王国：世界》时留下的截图，也有了自己的相册。\n\n欢迎翻翻[项目列表](/projects.html)，或到 [GitHub](https://github.com/Ichinose520122) 看看代码。',
     announcement:'',footer:'',postTitle:'最近文章',projectTitle:'精选项目',limit:5,featured:5,
     showHero:true,showProjects:true,showGithub:true,showSearch:true,showTheme:true,showPlane:true,showDate:true,showTime:true,
+    showShortcuts:true,showCategories:true,
     comments:false,stats:true,backup:true,radius:13,heroHeight:27,position:63,shade:0,font:'kai',width:1136,
     nav:[['首页','/'],['项目','/projects.html'],['归档','/archive.html'],['关于','/about.html']].map(([name,url])=>({name,url})),friends:[]},
   projects:projects.map(p=>({...p,url:'',source:'https://github.com/'+profile.github+'/'+p.repo,hidden:false,featured:true})),
@@ -42,6 +43,7 @@ export function validate(data,hasImage){
   const url=v=>{str(v,1500,true);requireThat(safe(v),'网址应以 https://、http:// 或 / 开头')}
   const bool=v=>requireThat(typeof v==='boolean')
   requireThat(s&&Array.isArray(projects)&&Array.isArray(posts))
+  for(const key of ['showShortcuts','showCategories'])s[key]??=true
   for(const key of Object.keys(initial.settings)){
     if(typeof initial.settings[key]==='boolean')bool(s[key])
     if(typeof initial.settings[key]==='string')str(s[key],key==='about'?50000:500)

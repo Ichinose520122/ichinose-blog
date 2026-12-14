@@ -12,3 +12,4 @@ data-*/
 backups/
 *.zip
 node_modules/
+/sites/*.caddy

@@ -66,52 +66,93 @@ node restore.mjs ringo-2026-12-14.sqlite data-restored
 
 ## VPS 部署
 
-两份配置任选其一。两个项目同机时，推荐由博客统一管理两个域名的 HTTPS 和证书。
+两份配置任选其一。多个网站同机时，可由博客统一管理各域名的 HTTPS 和证书。
 
 | 文件 | 服务 | 入口 |
 | --- | --- | --- |
-| [compose.yaml](compose.yaml)（默认） | 博客和 Caddy | TCP 80、443 和 UDP 443。博客走私有网络，Caddy 通过 `ichinose-roco` 访问可选图库 |
+| [compose.yaml](compose.yaml)（默认） | 博客和 Caddy | TCP 80、443 和 UDP 443。博客走私有网络，图库使用 `ichinose-roco`，其他网站使用 `ichinose-proxy` |
 | [compose.app.yaml](compose.app.yaml) | 仅博客 | 由已有代理通过 `ichinose-blog:4317` 访问，不发布主机端口 |
 
 ### 博客统一代理
 
-1. 将两个域名解析到同一台服务器。使用 `main` 分支的 `compose.yaml`、[Caddyfile](Caddyfile) 和 [.env.example](.env.example)。在博客目录执行以下命令。外部网络只需创建一次，即使暂时只提供博客也需创建。
+将域名解析到同一台服务器，使用 `main` 分支中的 `compose.yaml`、[Caddyfile](Caddyfile)、[deploy/](deploy/)、[sites/](sites/) 和 [.env.example](.env.example)。以下命令在 Linux 服务器的博客目录执行。
 
 ```sh
-docker network inspect ichinose-roco >/dev/null 2>&1 || docker network create ichinose-roco
 cp -n .env.example .env
 chmod 600 .env
 ```
 
-2. 编辑博客自己的 `.env`。域名不带协议或路径。`DOMAIN` 填博客主页域名，`ROCO_DOMAIN` 填不同的图库域名，留空则仅启用博客。首次启动前用密码管理器生成至少 24 位的独立随机密码，填入 `ADMIN_PASSWORD`。不要复用图库的密码或提交 `.env`。
+编辑博客自己的 `.env`。域名不带协议、端口或路径。首次启动前用密码管理器生成至少 24 位的独立随机密码，填入 `ADMIN_PASSWORD`。不要复用图库密码或提交 `.env`。仅启用博客时，将 `ROCO_DOMAIN` 留空，省略所有 `SITE_数字` 行。
 
 ```dotenv
 DOMAIN=example.com
 ROCO_DOMAIN=roco.example.com
 ROCO_MAX_REQUEST_SIZE=32MB
+SITE_1=ip.example.com,ip-query,8080
+SITE_2=chat.example.com,chat,3000
 ```
 
-3. 双站部署时，图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)，通过网络别名 `roco-world:3000` 访问。已有图库占用 80/443 时，先按下方迁移步骤操作。新装时先在图库目录配置独立的 `.env` 并执行 `docker compose up -d --no-build --wait app`，再在博客目录执行以下命令。将示例域名换成实际值，仅启用博客时跳过图库相关步骤。
+图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)。从旧版图库自带的 Caddy 迁移时，先按[迁移说明](#从图库自带的-caddy-迁移)操作。首次安装或从原博客双站配置升级时，保留原目录、项目名、环境文件和卷，执行以下命令。启动脚本会创建缺少的两个外部网络、校验配置并启动服务。升级时旧版代理容器会被替换一次。
 
 ```sh
-docker compose config --quiet
 docker compose pull
-docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
-docker compose up -d
+sh deploy/proxy.sh up
 docker compose logs --tail=80 blog caddy
+```
+
+如需图库，在图库目录配置其独立的 `.env` 并执行 `docker compose up -d --no-build --wait app`。将以下域名替换为实际值，仅检查已启用的站点。
+
+```sh
 curl -fsS https://example.com/healthz
 curl -fsS https://roco.example.com/healthz
 ```
 
-4. 访问博客的 `/admin/`，登录后修改管理员密码。首次初始化成功后可清空 `.env` 内的 `ADMIN_PASSWORD` 并执行 `docker compose up -d --force-recreate blog`。此变量只在空数据库上设置初始密码。
+访问博客的 `/admin/`，登录后修改管理员密码。首次初始化成功后可清空 `.env` 内的 `ADMIN_PASSWORD` 并执行 `docker compose up -d --force-recreate blog`。此变量只在空数据库上设置初始密码。博客使用独立的 `blog_data` 卷，不会自动导入 Windows 本地数据库。迁移时使用备份文件，在停止博客容器后向空数据卷恢复。
 
-博客使用独立的 `blog_data` 卷，不会自动导入 Windows 本地数据库。迁移时使用备份文件，在停止博客容器后向空数据卷恢复。更新域名或替换 Caddyfile 后，在博客目录验证配置并执行 `docker compose up -d --no-deps --force-recreate caddy`。更新图库应用无需重启 Caddy。
+### 增加其他网站
+
+1. 为网站配置 DNS。将提供 HTTP 服务的容器接入 `ichinose-proxy`。以下示例将网络别名设为 `ip-query`，应用在容器内监听 `0.0.0.0:8080`。在该网站自己的 Compose 中合并这些字段，保留原有镜像、环境和私有网络。
+
+```yaml
+services:
+  web:
+    networks:
+      default: {}
+      proxy:
+        aliases:
+          - ip-query
+
+networks:
+  proxy:
+    external: true
+    name: ichinose-proxy
+```
+
+2. 在目标网站目录执行 `docker compose up -d` 使网络配置生效。每个网站使用唯一的网络别名。共享网络中的容器可以互相访问，仅接入可信的 Web 服务。数据库和缓存应保留在各项目的私有网络内。代理使用容器内端口，无需为它发布主机端口。
+3. 在博客目录的 `.env` 添加一行，例如 `SITE_1=ip.example.com,ip-query,8080`。格式为 `SITE_数字=域名,Docker网络别名,HTTP端口`。每行使用独立编号，允许跳号，重复编号会由 Compose 合并。域名使用 ASCII 或 Punycode，端口为 1 到 65535。每个域名仅配置一次。
+4. 在博客目录执行以下命令。以后修改或删除对应的 `SITE_数字` 行，再执行相同命令即可。已加入网络的网站无需重复接入。
+
+```sh
+sh deploy/proxy.sh reload
+```
+
+`reload` 通过短时运行的 `caddy-config` 容器读取最新配置。该容器禁用网络，博客管理员密码被置空。配置通过格式检查和 Caddy 校验后才会原子替换生成文件并请求正在运行的 Caddy 热重载。校验失败会保留旧文件和正在运行的规则。只检查配置可执行 `sh deploy/proxy.sh check`。仅编辑文件不会自动改变运行中的路由。若修改博客自身的 `DOMAIN`，还需执行 `docker compose up -d blog` 更新应用的 `SITE_ORIGIN`。
+
+格式校验无法确认 DNS、证书签发或上游可用性。遇到 502 时，使用 `docker network inspect ichinose-proxy` 检查容器及网络，再核对别名、监听地址和端口。查看日志可执行 `docker compose logs --tail=80 caddy`。
+
+### 自定义 Caddy 规则
+
+有上传限制、路径分流或其他特殊需求时，可复制 [sites/example.caddy.example](sites/example.caddy.example) 为 `sites/media.caddy`，修改域名和上游后执行 `sh deploy/proxy.sh reload`。只加载 `sites/` 直属目录中的 `*.caddy` 文件。不要再用 `SITE_数字` 重复声明该域名。这些文件可执行完整的 Caddy 配置指令，仅使用可信内容。本地 `*.caddy` 文件已排除在 Git 之外，请自行备份。
 
 ### 从图库自带的 Caddy 迁移
 
-先备份图库，保留原目录、项目名、数据卷和 `.env`。如图库已设置 `COMPOSE_FILE=compose.caddy.yaml`，请先移除该行。将图库原来的 `DOMAIN` 和 `MAX_REQUEST_SIZE` 分别填入博客的 `ROCO_DOMAIN` 和 `ROCO_MAX_REQUEST_SIZE`。先创建上述网络，拉取两边镜像，在博客目录运行上述配置验证命令和 `docker compose up -d blog`。以下命令假定两个仓库为同级目录，图库使用默认数据卷，且两边已更新到新版配置。若有额外图片卷，继续叠加原来的图片卷配置。
+先备份图库，保留原目录、项目名、数据卷和 `.env`。如图库已设置 `COMPOSE_FILE=compose.caddy.yaml`，请先移除该行。将图库原来的 `DOMAIN` 和 `MAX_REQUEST_SIZE` 分别填入博客的 `ROCO_DOMAIN` 和 `ROCO_MAX_REQUEST_SIZE`。先拉取两边镜像，在博客目录准备网络、校验并单独启动博客。以下命令假定两个仓库为同级目录，图库使用默认数据卷，且两边已更新到新版配置。若有额外图片卷，继续叠加原来的图片卷配置。
 
 ```sh
+docker network inspect ichinose-roco >/dev/null 2>&1 || docker network create ichinose-roco
+docker network inspect ichinose-proxy >/dev/null 2>&1 || docker network create ichinose-proxy
+sh deploy/proxy.sh check
+docker compose up -d blog
 cd ../roco-world
 docker compose -f compose.caddy.yaml stop caddy
 docker compose up -d --no-build --wait app
@@ -136,7 +177,7 @@ docker compose up -d blog
 
 ## 本地构建与测试
 
-在完整源码目录中运行 `node --test` 执行测试。使用源码构建容器时，在配置好 `.env` 后执行以下命令。
+在完整源码目录中运行 `node --test` 执行测试。使用源码构建容器时，在配置好 `.env` 并创建上述两个外部网络后执行以下命令。
 
 ```sh
 docker compose -f compose.yaml -f compose.build.yaml up -d --build

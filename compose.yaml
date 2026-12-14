@@ -13,34 +13,56 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  caddy-config:
+    image: caddy:2-alpine
+    network_mode: none
+    entrypoint: ["/bin/sh", "/etc/ichinose/deploy/render.sh"]
+    command: ["publish"]
+    env_file: .env
+    environment:
+      ADMIN_PASSWORD: ""
+      DOMAIN: "${DOMAIN:?Set DOMAIN in .env}"
+      ROCO_DOMAIN: "${ROCO_DOMAIN:-}"
+      ROCO_MAX_REQUEST_SIZE: "${ROCO_MAX_REQUEST_SIZE:-32MB}"
+    volumes:
+      - ./Caddyfile:/etc/ichinose/Caddyfile:ro
+      - ./deploy:/etc/ichinose/deploy:ro
+      - ./sites:/etc/ichinose/sites:ro
+      - proxy_routes:/routes
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    environment:
-      DOMAIN: "${DOMAIN:?Set DOMAIN in .env}"
-      ROCO_DOMAIN: "${ROCO_DOMAIN:-}"
-      ROCO_IMPORT: "${ROCO_DOMAIN:+import roco}"
-      ROCO_MAX_REQUEST_SIZE: "${ROCO_MAX_REQUEST_SIZE:-32MB}"
+    command: ["caddy", "run", "--config", "/routes/current.json"]
     networks:
       - default
       - roco
+      - proxy
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy_routes:/routes:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - blog
+      blog:
+        condition: service_started
+      caddy-config:
+        condition: service_completed_successfully
 
 networks:
   roco:
     external: true
     name: ichinose-roco
+  proxy:
+    external: true
+    name: ichinose-proxy
 
 volumes:
   blog_data:
   caddy_data:
   caddy_config:
+  proxy_routes:

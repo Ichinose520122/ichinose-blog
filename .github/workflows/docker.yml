@@ -33,12 +33,15 @@ jobs:
           node --check admin/app.js
           node --check assets/site.js
           node --test
+          cp .env.example .env
           docker compose config --quiet
           docker compose -f compose.app.yaml config --quiet
-          docker network create ichinose-roco
-          docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
-          ROCO_DOMAIN=roco.example.com docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
           docker compose -f compose.yaml -f compose.build.yaml config --quiet
+      - name: Exercise proxy generation, validation and removal
+        run: |
+          docker network create ichinose-roco
+          docker network create ichinose-proxy
+          sh deploy/test-proxy.sh
       - name: Build and smoke-test the container
         shell: bash
         run: |

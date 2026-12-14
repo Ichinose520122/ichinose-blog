@@ -30,6 +30,3 @@
 		}
 	}
 }
-
-# Compose enables the gallery site only when ROCO_DOMAIN is set.
-{$ROCO_IMPORT}

@@ -1,0 +1,10 @@
+# Copy to sites/media.caddy, then replace the hostname and upstream.
+media.example.com {
+	encode zstd gzip
+	request_body {
+		max_size 100MB
+	}
+	reverse_proxy media:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}

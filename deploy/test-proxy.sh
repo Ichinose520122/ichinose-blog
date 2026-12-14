@@ -34,13 +34,14 @@ if echo "$single" | grep -Fq 'roco-world:3000'; then exit 1; fi
 
 cat >> .env <<'EOF'
 ROCO_DOMAIN=roco.example.com
-SITE_1=ip.example.com,ip-query,8080
-SITE_12=chat.example.com,chat,3000
+SITE_1=ip.example.com,ip-query,3000
+SITE_2=chat.example.com,fiora,9200
+SITE_12=chat2.example.com,chat,9200
 EOF
 cp sites/example.caddy.example sites/media.caddy
 render
 good=$(current)
-for value in roco-world:3000 ip-query:8080 chat:3000 media:8080; do
+for value in roco-world:3000 ip-query:3000 fiora:9200 chat:9200 media:8080; do
     echo "$good" | grep -Fq "$value"
 done
 for invalid in 'BLOG.example.com,app,80' 'ip.example.com,app,65536' 'ip.example.com,app,0' 'bad/name,app,80' 'ip.example.com,app:1,80' 'media.example.com,app,80'; do

@@ -88,8 +88,9 @@ chmod 600 .env
 DOMAIN=example.com
 ROCO_DOMAIN=roco.example.com
 ROCO_MAX_REQUEST_SIZE=32MB
-SITE_1=ip.example.com,ip-query,8080
-SITE_2=chat.example.com,chat,3000
+SITE_1=ip.example.com,ip-query,3000
+SITE_2=chat.example.com,fiora,9200
+SITE_3=chat2.example.com,chat,9200
 ```
 
 图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)。从旧版图库自带的 Caddy 迁移时，先按[迁移说明](#从图库自带的-caddy-迁移)操作。首次安装或从原博客双站配置升级时，保留原目录、项目名、环境文件和卷，执行以下命令。启动脚本会在 `ichinose-proxy` 不存在时创建该网络，随后校验配置并启动服务。升级时旧版代理容器会被替换一次。已由博客代理图库的旧部署，请先按[合并图库网络](#合并图库网络)更新图库。
@@ -125,7 +126,7 @@ curl -fsS https://roco.example.com/healthz
 
 ### 增加其他网站
 
-1. 为网站配置 DNS。将提供 HTTP 服务的容器接入 `ichinose-proxy`。以下示例将网络别名设为 `ip-query`，应用在容器内监听 `0.0.0.0:8080`。在该网站自己的 Compose 中合并这些字段，保留原有镜像、环境和私有网络。
+1. 为网站配置 DNS。将提供 HTTP 服务的容器接入 `ichinose-proxy`。以下示例将网络别名设为 `ip-query`，应用在容器内监听 `0.0.0.0:3000`。在该网站自己的 Compose 中合并这些字段，保留原有镜像、环境和私有网络。
 
 ```yaml
 services:
@@ -143,7 +144,7 @@ networks:
 ```
 
 2. 在目标网站目录执行 `docker compose up -d` 使网络配置生效。每个网站使用唯一的网络别名。共享网络中的容器可以互相访问，仅接入可信的 Web 服务。数据库和缓存应保留在各项目的私有网络内。代理使用容器内端口，无需为它发布主机端口。
-3. 在博客目录的 `.env` 添加一行，例如 `SITE_1=ip.example.com,ip-query,8080`。格式为 `SITE_数字=域名,Docker网络别名,HTTP端口`。每行使用独立编号，允许跳号，重复编号会由 Compose 合并。域名使用 ASCII 或 Punycode，端口为 1 到 65535。每个域名仅配置一次。
+3. 在博客目录的 `.env` 添加一行，例如 `SITE_1=ip.example.com,ip-query,3000`。格式为 `SITE_数字=域名,Docker网络别名,HTTP端口`。每行使用独立编号，允许跳号，重复编号会由 Compose 合并。域名使用 ASCII 或 Punycode，端口为 1 到 65535。每个域名仅配置一次。
 4. 在博客目录执行以下命令。以后修改或删除对应的 `SITE_数字` 行，再执行相同命令即可。已加入网络的网站无需重复接入。
 
 ```sh
@@ -152,7 +153,11 @@ sh deploy/proxy.sh reload
 
 `reload` 通过短时运行的 `caddy-config` 容器读取最新配置。该容器禁用网络，博客管理员密码被置空。配置通过格式检查和 Caddy 校验后才会原子替换生成文件并请求正在运行的 Caddy 热重载。校验失败会保留旧文件和正在运行的规则。只检查配置可执行 `sh deploy/proxy.sh check`。仅编辑文件不会自动改变运行中的路由。若修改博客自身的 `DOMAIN`，还需执行 `docker compose up -d blog` 更新应用的 `SITE_ORIGIN`。
 
+[IP 查询](https://github.com/Ichinose520122/ip-query) 的镜像已包含前端与 API，容器内端口为 `3000`。两套 Fiora 分别通过 `fiora:9200` 和 `chat:9200` 访问。只保留已部署服务对应的配置。
+
 格式校验无法确认 DNS、证书签发或上游可用性。遇到 502 时，使用 `docker network inspect ichinose-proxy` 检查容器及网络，再核对别名、监听地址和端口。查看日志可执行 `docker compose logs --tail=80 caddy`。
+
+以 IP 查询为例，在博客目录执行 `docker compose exec -T caddy wget -qO- http://ip-query:3000/health`。如果上游可用，但日志仍在请求旧端口，核对 `.env` 后运行 `sh deploy/proxy.sh reload`，再通过 `https://ip.example.com/health` 验证。重启 IP 查询容器不会更新 Caddy 已加载的路由。
 
 ### 自定义 Caddy 规则
 

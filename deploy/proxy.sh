@@ -7,9 +7,7 @@ case ${1:-} in
         docker compose run --rm --no-deps -T caddy-config check
         ;;
     up)
-        for network in ichinose-roco ichinose-proxy; do
-            docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network"
-        done
+        docker network inspect ichinose-proxy >/dev/null 2>&1 || docker network create ichinose-proxy
         docker compose run --rm --no-deps -T caddy-config check
         docker compose up -d
         ;;

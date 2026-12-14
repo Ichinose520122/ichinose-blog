@@ -39,7 +39,6 @@ jobs:
           docker compose -f compose.yaml -f compose.build.yaml config --quiet
       - name: Exercise proxy generation, validation and removal
         run: |
-          docker network create ichinose-roco
           docker network create ichinose-proxy
           sh deploy/test-proxy.sh
       - name: Build and smoke-test the container

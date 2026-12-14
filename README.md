@@ -70,7 +70,7 @@ node restore.mjs ringo-2026-12-14.sqlite data-restored
 
 | 文件 | 服务 | 入口 |
 | --- | --- | --- |
-| [compose.yaml](compose.yaml)（默认） | 博客和 Caddy | TCP 80、443 和 UDP 443。博客走私有网络，图库使用 `ichinose-roco`，其他网站使用 `ichinose-proxy` |
+| [compose.yaml](compose.yaml)（默认） | 博客和 Caddy | TCP 80、443 和 UDP 443。博客走私有网络，图库与其他网站共用 `ichinose-proxy` |
 | [compose.app.yaml](compose.app.yaml) | 仅博客 | 由已有代理通过 `ichinose-blog:4317` 访问，不发布主机端口 |
 
 ### 博客统一代理
@@ -92,7 +92,7 @@ SITE_1=ip.example.com,ip-query,8080
 SITE_2=chat.example.com,chat,3000
 ```
 
-图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)。从旧版图库自带的 Caddy 迁移时，先按[迁移说明](#从图库自带的-caddy-迁移)操作。首次安装或从原博客双站配置升级时，保留原目录、项目名、环境文件和卷，执行以下命令。启动脚本会创建缺少的两个外部网络、校验配置并启动服务。升级时旧版代理容器会被替换一次。
+图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)。从旧版图库自带的 Caddy 迁移时，先按[迁移说明](#从图库自带的-caddy-迁移)操作。首次安装或从原博客双站配置升级时，保留原目录、项目名、环境文件和卷，执行以下命令。启动脚本会在 `ichinose-proxy` 不存在时创建该网络，随后校验配置并启动服务。升级时旧版代理容器会被替换一次。已由博客代理图库的旧部署，请先按[合并图库网络](#合并图库网络)更新图库。
 
 ```sh
 docker compose pull
@@ -108,6 +108,20 @@ curl -fsS https://roco.example.com/healthz
 ```
 
 访问博客的 `/admin/`，登录后修改管理员密码。首次初始化成功后可清空 `.env` 内的 `ADMIN_PASSWORD` 并执行 `docker compose up -d --force-recreate blog`。此变量只在空数据库上设置初始密码。博客使用独立的 `blog_data` 卷，不会自动导入 Windows 本地数据库。迁移时使用备份文件，在停止博客容器后向空数据卷恢复。
+
+### 合并图库网络
+
+已由博客 Caddy 代理、图库仍使用旧网络 `ichinose-roco` 的部署，只需迁移一次。更新两个仓库的配置，保留原目录、项目名、`.env` 和数据卷。以下示例从图库目录开始，假定两仓库同级。若使用了额外的图片卷配置，继续叠加原配置。
+
+```sh
+docker network inspect ichinose-proxy >/dev/null 2>&1 || docker network create ichinose-proxy
+docker compose up -d --no-build --wait app
+cd ../ichinose-blog
+sh deploy/proxy.sh up
+curl -fsS https://roco.example.com/healthz
+```
+
+请替换检查命令中的域名。网络切换会重建相关容器，期间可能短暂中断。沿用 `ROCO_DOMAIN` 和 `ROCO_MAX_REQUEST_SIZE`，无需再为图库添加 `SITE_数字`。确认服务正常后，可用 `docker network inspect ichinose-roco` 检查旧网络，确认没有容器或其他项目使用时再手动移除。仅执行 `reload` 无法更改容器的网络连接。
 
 ### 增加其他网站
 
@@ -149,7 +163,6 @@ sh deploy/proxy.sh reload
 先备份图库，保留原目录、项目名、数据卷和 `.env`。如图库已设置 `COMPOSE_FILE=compose.caddy.yaml`，请先移除该行。将图库原来的 `DOMAIN` 和 `MAX_REQUEST_SIZE` 分别填入博客的 `ROCO_DOMAIN` 和 `ROCO_MAX_REQUEST_SIZE`。先拉取两边镜像，在博客目录准备网络、校验并单独启动博客。以下命令假定两个仓库为同级目录，图库使用默认数据卷，且两边已更新到新版配置。若有额外图片卷，继续叠加原来的图片卷配置。
 
 ```sh
-docker network inspect ichinose-roco >/dev/null 2>&1 || docker network create ichinose-roco
 docker network inspect ichinose-proxy >/dev/null 2>&1 || docker network create ichinose-proxy
 sh deploy/proxy.sh check
 docker compose up -d blog
@@ -177,7 +190,7 @@ docker compose up -d blog
 
 ## 本地构建与测试
 
-在完整源码目录中运行 `node --test` 执行测试。使用源码构建容器时，在配置好 `.env` 并创建上述两个外部网络后执行以下命令。
+在完整源码目录中运行 `node --test` 执行测试。使用源码构建容器时，在配置好 `.env` 并创建 `ichinose-proxy` 网络后执行以下命令。
 
 ```sh
 docker compose -f compose.yaml -f compose.build.yaml up -d --build

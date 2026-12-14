@@ -131,6 +131,7 @@ export function render(path,data,getComments,params=new URLSearchParams()){
     <header><div class="wrap bar"><a href="/" class="brand"><img src="${e(s.logo)}" width="34" height="34" alt=""><span>${e(s.site)}</span></a>
     <nav class="nav" aria-label="主导航" id="navigation">${s.nav.map(l=>`<a href="${e(l.url)}" ${(l.url===path||(home&&l.url==='/'))?'aria-current="page"':''}>${e(l.name)}</a>`).join('')}</nav>
     <div class="actions"><button id="openSearch" aria-label="搜索" title="搜索文章和项目 (/)" ${s.showSearch?'':'hidden'}>${icon('search')}</button><button id="theme" aria-label="切换主题" ${s.showTheme?'':'hidden'}>${icon('moon')}${icon('sun')}</button>${s.showGithub?`<a href="${github}" ${ext} aria-label="GitHub">${icon('github')}</a>`:''}
+    <a class="admin-entry" href="/admin/" aria-label="管理后台" rel="nofollow">${icon('admin')}<span><span class="expanded-label">管理</span>后台</span></a>
     ${s.nav.length?`<button id="menu" aria-controls="navigation" aria-label="导航菜单" aria-expanded="false">${icon('menu')}${icon('close')}</button>`:''}</div></div></header>
     <main id="main">${main}</main><footer><div class="wrap"><span>${e(s.footer||'© '+new Date().getFullYear()+' '+s.name)}</span>${s.showGithub?`<a href="${github}" ${ext}>GitHub ${icon('out')}</a>`:''}</div></footer>
     <dialog aria-label="搜索"><form method="dialog">${icon('search')}<input autofocus type="search" aria-label="搜索文章和项目" maxlength="120" placeholder="搜索文章和项目…"><button aria-label="关闭">${icon('close')}</button></form><div id="matches" aria-live="polite"></div></dialog>

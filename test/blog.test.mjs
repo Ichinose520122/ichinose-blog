@@ -6,8 +6,25 @@ import { render, searchSite } from '../render.mjs'
 test('initial public blog and pages render',()=>{
   validate(structuredClone(initial))
   for(const url of ['/','/about.html','/archive.html','/projects.html',...initial.posts.map(p=>'/'+p.slug+'.html')]){
-    assert.ok(render(url,initial).includes('林檎手记'))
+    const html=render(url,initial)
+    assert.ok(html.includes('林檎手记'))
+    assert.match(html, /class="admin-entry" href="\/admin\/" aria-label="管理后台"/)
   }
+})
+test('custom project website is primary, with source retained as fallback and separate link',()=>{
+  const data=structuredClone(initial)
+  const project=data.projects[0]
+  project.url='https://chat.example.com/start?x=1&y=2'
+  validate(data)
+  for(const url of ['/','/projects.html','/'+data.posts[0].slug+'.html']){
+    assert.ok(render(url,data).includes('class="project" href="https://chat.example.com/start?x=1&amp;y=2"'))
+  }
+  const destination=()=>searchSite(data,project.name).find(x=>x.kind==='项目'&&x.title===project.name).url
+  assert.equal(destination(),project.url)
+  assert.ok(render('/projects.html',data).includes('href="'+project.source+'"'))
+  project.url=''
+  assert.equal(destination(),project.source)
+  assert.ok(render('/',data).includes('class="project" href="'+project.source+'"'))
 })
 test('unpublished content stays out of the site and search data',()=>{
   const data=structuredClone(initial)

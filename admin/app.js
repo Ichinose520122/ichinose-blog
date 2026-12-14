@@ -50,12 +50,18 @@ function login(setup){
     ev.preventDefault()
     const f=ev.target
     if(setup&&f.password.value!==f.again.value)return toast('两次输入的密码不一致')
-    try{await api('login',{setup,password:f.password.value});await refresh();go('home')}catch(err){toast(err.message)}
+    try{await api('login',{setup,password:f.password.value});await refresh();startPage()}catch(err){toast(err.message)}
   }
+}
+function startPage(){
+  if(location.hash==='#project-urls')go('projects','','urls')
+  else go('home')
 }
 function go(next,key='',tab=''){
   if(dirty&&!confirm(page==='edit'?'离开编辑页？请确认自动暂存已经完成。':'放弃未保存的修改？'))return
   clearTimeout(bufferTimer);clearTimeout(previewTimer);dirty=false;filter=tab;page=next;id=key
+  if(page==='projects'&&filter==='urls')history.replaceState(null,'','#project-urls')
+  else if(location.hash==='#project-urls')history.replaceState(null,'',location.pathname)
   const nav=Object.entries(routes).map(([k,[ico,label]])=>`${k==='posts'?'<small>内容管理</small>':k==='profile'?'<small>网站设置</small>':''}<button data-act="go:${k}" class="${k===page||(page==='edit'&&k==='posts')||(page==='project'&&k==='projects')?'active':''}">${i(ico,19)}${label}${k==='comments'&&S.comments.some(c=>!c.approved)?'<b>'+S.comments.filter(c=>!c.approved).length+'</b>':''}</button>`).join('')
   const name=routes[page]?.[1]||(page==='edit'?'文章编辑器':'编辑项目')
   document.title=name+' · '+s.site
@@ -66,6 +72,7 @@ function go(next,key='',tab=''){
     <div class="inline">${link('/','查看网站','ExternalLink')}<div class="avatar" title="${e(s.name)}"></div><strong>${e(s.name)}</strong></div></header><main></main></div>`
   $('main').innerHTML=({home,posts,media,projects,profile,style,links,edit,project,comments,system,tags})[page]()
   if(page==='edit')preview()
+  if(page==='projects'&&filter==='urls')checkWebsites()
   window.scrollTo(0,0)
 }
 function home(){
@@ -74,7 +81,7 @@ function home(){
   return `<section class="welcome"><h1>欢迎回来，${e(s.name)}</h1><p>${clock().slice(0,10).replace('-',' 年 ').replace('-',' 月 ')} 日　${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][new Date(clock().slice(0,10)).getUTCDay()]}</p>${write()}</section>
   <div class="stats">${cards.map(([title,n,icon,r,c])=>`<button data-act="go:${r}"><span class="tile ${c}">${i(icon,23)}</span><span>${title}<b>${n}</b></span>${i('ChevronRight',16)}</button>`).join('')}</div>
   <div class="dash"><div>${panel('近期文章',postList(d.posts.filter(p=>p.status!=='trash').slice().sort((a,b)=>b.publishAt.localeCompare(a.publishAt)).slice(0,5),true),btn('go:posts','全部文章','ArrowRight','plain reverse'))}
-  ${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette']].map(v=>btn(...v)).join('')}</div>`)}
+  ${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette'],['go:projects:urls','项目网址','Globe'],['go:links','导航与友链','Link2']].map(v=>btn(...v)).join('')}</div>`)}
   ${panel('站点概况',`<dl><dt>今日浏览</dt><dd>${S.stats.today}</dd><dt>累计浏览</dt><dd>${S.stats.views}</dd><dt>待审留言</dt><dd>${S.comments.filter(c=>!c.approved).length}</dd><dt>最近备份</dt><dd>${S.stats.backups[0]?.slice(7,17)||'暂无'}</dd></dl>`,mini('reload','RefreshCw','刷新'))}</div></div>`
 }
 function postList(list,simple=false){
@@ -148,13 +155,69 @@ function comments(){
   return top('留言管理',btn('reload','刷新','RefreshCw'))+panel(s.comments?'留言已开启':'全站留言已关闭',S.comments.map(c=>`<div class="commentrow"><strong>${e(c.author)} · ${c.approved?'已公开':'待审核'}</strong><small>${e(c.created)} · ${e(c.slug)}</small><p>${e(c.body)}</p>${btn('mod:'+c.id+':'+(c.approved?'hide':'approve'),c.approved?'撤回':'通过','Check')} ${mini('mod:'+c.id+':delete','Trash2','删除')}</div>`).join('')||empty('暂无留言'),btn('go:profile','留言设置','Settings','plain'))
 }
 function projects(){
-  return top('项目管理',btn('addproject','添加项目','Plus','primary'))+panel('全部项目 · '+d.projects.length,d.projects.map((p,n)=>`<div class="row"><span class="num">${n+1}</span><div class="grow"><strong>${e(p.name)}</strong><small>${e(p.group)} · ${p.hidden?'已隐藏':p.featured?'首页精选':'仅项目页'}</small></div><div class="tools">${mini('move:'+n+':-1','ArrowUp','上移')+mini('move:'+n+':1','ArrowDown','下移')+mini('hide:'+n,p.hidden?'EyeOff':'Eye',p.hidden?'显示':'隐藏')+mini('project:'+n,'Pencil','编辑')+mini('delproject:'+n,'Trash2','删除')}</div></div>`).join('')||empty())
+  if(filter==='urls')return projectUrls()
+  return top('项目管理',btn('go:projects:urls','批量设置网址','Globe')+btn('addproject','添加项目','Plus','primary'))+
+    panel('全部项目 · '+d.projects.length,d.projects.map((p,n)=>`<div class="row">
+    <span class="num">${n+1}</span><div class="grow"><strong>${e(p.name)}</strong>
+    <small>${e(p.group)} · ${p.hidden?'已隐藏':p.featured?'首页精选':'仅项目页'}</small>
+    <a class="address" href="${e(p.url||p.source)}" target="_blank" rel="noopener noreferrer">${i('ArrowUpRight',14)}${p.url?e(p.url):'使用源码地址'}</a></div>
+    <div class="tools">${mini('move:'+n+':-1','ArrowUp','上移')+mini('move:'+n+':1','ArrowDown','下移')+mini('hide:'+n,p.hidden?'EyeOff':'Eye',p.hidden?'显示':'隐藏')+mini('project:'+n,'Pencil','编辑')+mini('delproject:'+n,'Trash2','删除')}</div></div>`).join('')||empty())
+}
+function projectUrls(){
+  const rows=d.projects.map((p,n)=>`<div class="url-row">
+    <label for="website-${n}">${e(p.name)}<small>${e(p.group)}${p.hidden?' · 已隐藏':''}</small></label>
+    <div class="url-edit"><input id="website-${n}" name="website-${n}" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1500"
+      value="${e(p.url)}" placeholder="${p.source?'留空使用源码地址':'请输入项目网址'}" aria-describedby="hint-${n}">
+      <small id="hint-${n}"></small></div>
+    <a class="try-url" target="_blank" rel="noopener noreferrer" aria-label="试开${e(p.name)}">${i('ExternalLink',16)}试开</a></div>`)
+  return top('项目网址',btn('go:projects','返回项目管理','ArrowRight','reverse'))+
+    `<section class="card websites"><p>填写后，首页、项目页、相关文章和搜索结果都会打开你的网址。项目页的「源码」仍指向原仓库。</p>
+    <small>可直接输入域名，自动补全 https://。也支持完整网址或以 / 开头的站内路径。保存前可点击「试开」检查。</small>
+    ${rows.join('')||empty('还没有项目，请先在项目管理中添加。')}</section>
+    ${rows.length?`<div class="url-actions"><span id="url-count" aria-live="polite"></span>${btn('save','保存网址','Save','primary')}</div>`:''}`
+}
+function website(value){
+  const raw=value.trim()
+  if(!raw)return ''
+  if(/[\s\\<>"\x00-\x1f]/.test(raw)||raw.length>1500)throw Error('请检查网址中的空格、特殊字符或长度')
+  if(/^\/(?!\/)/.test(raw))return raw
+  const qualified=/^https?:\/\/[^/]/i.test(raw)
+  if(!qualified&&!/^[^/:?#]+\.[^/:?#]+(:\d+)?([/?#]|$)/.test(raw))throw Error('请输入域名、HTTP(S) 网址或站内路径')
+  const url=new URL(qualified?raw:'https://'+raw)
+  if(url.username||url.password||url.href.length>1500)throw Error('请使用不含登录信息的有效网址')
+  return qualified?raw:'https://'+raw
+}
+function checkWebsites(){
+  let invalid=null,filled=0,modified=0
+  const urls=$$('.url-row').map((row,n)=>{
+    const p=d.projects[n],box=$('input',row),hint=$('.url-edit small',row),open=$('a',row)
+    try{
+      const url=website(box.value)
+      if(!url&&!p.source)throw Error('此项目没有源码地址，请填写网址')
+      if(url)filled++
+      if(url!==(p.url||''))modified++
+      box.removeAttribute('aria-invalid')
+      hint.textContent=url?'访问 '+url:'源码 '+p.source
+      open.href=url||p.source
+      open.hidden=false
+      return url
+    }catch(err){
+      invalid??=box
+      box.setAttribute('aria-invalid','true')
+      hint.textContent=err instanceof TypeError?'网址格式不正确':err.message
+      open.removeAttribute('href')
+      open.hidden=true
+    }
+  })
+  const count=$('#url-count')
+  if(count)count.textContent=invalid?'请检查标红的网址':`已填 ${filled} / ${urls.length} 个网址${modified?' · '+modified+' 处更改':''}`
+  return {urls,invalid}
 }
 function project(){
   const p=d.projects[id]||{icon:'globe',color:'blue',featured:true}
   return top(p.repo?'编辑项目':'新增项目',btn('go:projects','取消')+save())+panel('项目信息',`<div class="form two">
   ${field('name','项目名称',p.name)}${field('repo','唯一标识（用于关联文章）',p.repo)}${field('group','项目分组',p.group)}${field('summary','首页简述',p.summary)}
-  ${field('url','访问地址',p.url)}${field('source','源码地址（两种地址至少填写一个）',p.source)}
+  ${field('url','项目网址（优先打开）',p.url,'text','inputmode="url" placeholder="填写自己的域名或网址"')}${field('source','源码地址（两种地址至少填写一个）',p.source)}
   ${select('icon','图标',p.icon,[['chat','聊天'],['photo','图库'],['play','播放'],['bot','机器人'],['globe','地球'],['cloud','云'],['panel','面板'],['box','模型']])}
   ${select('color','图标颜色',p.color,[['blue','蓝'],['green','绿'],['purple','紫'],['orange','橙'],['cyan','青']])}
   ${toggle('featured','加入首页精选',p.featured)}${toggle('hidden','全站隐藏项目',p.hidden)}</div><br>${area('description','项目介绍',p.description)}`)
@@ -217,7 +280,15 @@ async function submit(action){
     else next.posts.unshift(v)
     return commit(next,'posts',{buffer:id,rename:{old:id,next:v.slug}})
   }
+  if(page==='projects'&&filter==='urls'){
+    const {urls,invalid}=checkWebsites()
+    if(invalid){invalid.focus();return toast('请先修正网址')}
+    next.projects.forEach((p,n)=>p.url=urls[n])
+    return commit(next,'projects')
+  }
   if(page==='project'){
+    try{v.url=website(v.url)}catch(err){$('input[name=url]').focus();return toast(err instanceof TypeError?'网址格式不正确':err.message)}
+    v.source=v.source.trim()
     if(id==='')next.projects.push(v)
     else{
       const old=d.projects[id].repo
@@ -351,6 +422,7 @@ document.addEventListener('click',async event=>{
 })
 document.addEventListener('input',ev=>{
   const t=ev.target
+  if(t.closest('.url-row'))checkWebsites()
   if(t.matches('.find')){
     for(const row of $$('[data-text]'))row.hidden=!row.dataset.text.toLowerCase().includes(t.value.trim().toLowerCase())
     $('#nothing').hidden=!!$('[data-text]:not([hidden])');return
@@ -377,6 +449,6 @@ setInterval(()=>{if(page==='edit'&&!pending)preview()},60000)
 async function boot(){
   const session=await api('session')
   if(!session.logged)return login(session.setup)
-  await refresh();go('home')
+  await refresh();startPage()
 }
 boot().catch(err=>{app.textContent=err.message+'，请刷新重试。'})

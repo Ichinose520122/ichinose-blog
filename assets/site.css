@@ -44,8 +44,9 @@ header { background:var(--bg); border-bottom:1px solid var(--line); position:rel
 .actions { gap:4px; margin-inline-end:-7px }
 .actions>* { justify-content:center; width:40px; height:40px; border-radius:50% }
 .actions>*:hover { background:var(--soft) }
-.actions a { margin-left:13px; position:relative }
-.actions a:before { content:''; position:absolute; left:-10px; height:18px; border-left:1px solid var(--line) }
+.actions .admin-entry { width:auto; height:36px; padding:0 14px; gap:6px; margin-inline:8px 7px; background:var(--soft); color:var(--blue); font-weight:600; font-size:14px; border-radius:20px; white-space:nowrap }
+.actions .admin-entry:hover { background:var(--blue); color:var(--bg) }
+.admin-entry .icon { width:16px; height:16px }
 .actions .github { width:22px; height:22px }
 .sun,[data-theme=dark] .moon,#menu,#menu .close,#menu[aria-expanded=true] .menu { display:none }
 [data-theme=dark] .sun,#menu[aria-expanded=true] .close { display:block }
@@ -169,6 +170,10 @@ input:focus-visible { outline:0 }
 #matches em { font-size:13px; font-style:normal; font-weight:400; color:var(--muted); display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 #matches a:hover span { color:var(--blue) }
 #matches[aria-busy=true] { color:var(--muted) }
+@media(min-width:721px) and (max-width:1050px){
+  .bar .nav { position:static; transform:none; flex:1; height:62px; max-width:none; justify-content:safe center; gap:18px }
+  .actions { flex:none }
+}
 @media(max-width:1050px){
   .wrap { width:92% }
   .grid { grid-template-columns:1fr 1fr }
@@ -207,8 +212,8 @@ input:focus-visible { outline:0 }
   .brand { max-width:none; min-width:0; font-size:18px; gap:7px }
   .brand img { width:29px; height:29px }
   .actions { margin-right:-9px; flex:none }
-  .actions a { margin:0 }
-  .actions a:before { display:none }
+  .expanded-label { display:none }
+  .actions .admin-entry { margin-inline:4px; height:34px; padding:0 10px; gap:4px; font-size:13px }
   .actions .github { width:21px; height:21px }
   #menu { display:flex }
   .nav { display:none; position:absolute; width:100%; max-width:none; height:auto; max-height:65vh; background:var(--surface); top:100%; left:0; transform:none; border:1px solid var(--line); border-radius:14px; box-shadow:0 16px 30px #10244124; padding:10px }
@@ -257,6 +262,10 @@ input:focus-visible { outline:0 }
   .shortcuts a { padding-inline:10px }
 }
 @media(max-width:360px){
+  .actions>* { width:35px }
+  .admin-entry .icon { display:none }
+  .brand { font-size:16px; gap:4px }
+  .brand img { width:26px; height:26px }
   .shortcuts .icon { display:none }
   .categories { font-size:12px }
   .categories a { padding-inline:6px }

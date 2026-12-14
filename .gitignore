@@ -1,0 +1,14 @@
+data/
+data-*/
+*.sqlite*
+.env
+.env.*
+!.env.example
+*.env
+*.db
+*.pem
+*.key
+*.log
+backups/
+*.zip
+node_modules/

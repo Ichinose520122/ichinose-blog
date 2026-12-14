@@ -1,0 +1,228 @@
+import http from 'node:http'
+import {DatabaseSync,backup} from 'node:sqlite'
+import {readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream, renameSync} from 'node:fs'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {randomBytes,randomUUID,timingSafeEqual,scrypt} from 'node:crypto'
+import {promisify} from 'node:util'
+import {initial,validate,requireThat as check,markdown,live,nowCN} from './model.mjs'
+import {render} from './render.mjs'
+import {clientAddress,loginGuard} from './login-guard.mjs'
+const root=fileURLToPath(new URL('.',import.meta.url))
+const home=path.resolve(process.env.DATA_DIR||path.join(root,'data'))
+const port=Number(process.env.PORT||4317), host=process.env.HOST||'127.0.0.1'
+const origin=process.env.SITE_ORIGIN||'http://127.0.0.1:'+port
+const secure=origin.startsWith('https://')
+const local=host==='127.0.0.1'&&!process.env.SITE_ORIGIN
+if(!local&&(!secure||new URL(origin).origin!==origin))throw Error('请设置完整的 HTTPS SITE_ORIGIN，末尾不加斜杠')
+mkdirSync(home,{recursive:true,mode:0o700})
+const file=path.join(home,'blog.sqlite')
+const db=new DatabaseSync(file)
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
+  CREATE TABLE IF NOT EXISTS site (id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);
+  CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt TEXT, hash TEXT);
+  CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY,name TEXT,type TEXT,bytes BLOB);
+  CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,slug TEXT,author TEXT,body TEXT,created TEXT,approved INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS views(day TEXT PRIMARY KEY,n INTEGER);
+  CREATE TABLE IF NOT EXISTS buffers(id TEXT PRIMARY KEY,body TEXT,updated TEXT);`)
+const get=(q,...a)=>db.prepare(q).get(...a),all=(q,...a)=>db.prepare(q).all(...a),run=(q,...a)=>db.prepare(q).run(...a)
+run('INSERT OR IGNORE INTO site VALUES(1,1,?)',JSON.stringify(initial))
+const read=()=>{const {rev,body}=get('SELECT * FROM site');return {rev,data:JSON.parse(body)}}
+const user=()=>get('SELECT * FROM owner')
+const digest=async(pass,salt)=>await promisify(scrypt)(pass,salt,64,{N:32768,maxmem:64*1024**2})
+const sessions=new Map(), rates=new Map()
+const guard=loginGuard(db)
+function password(pass){check(typeof pass==='string'&&pass.length>=12&&pass.length<=200,'密码长度应为 12 到 200 个字符')}
+async function change(pass,first=false){
+  password(pass)
+  const salt=randomBytes(24).toString('hex'), hash=(await digest(pass,salt)).toString('hex')
+  if(first)check(!user(),'已经设置过密码',409)
+  run('INSERT OR REPLACE INTO owner VALUES(1,?,?)',salt,hash)
+  sessions.clear()
+}
+async function verify(pass){
+  const record=user()
+  check(record&&typeof pass==='string'&&pass.length<=200&&timingSafeEqual(Buffer.from(record.hash,'hex'),await digest(pass,record.salt))&&record.hash===user().hash,'密码不正确',401)
+}
+if(!user()&&process.env.ADMIN_PASSWORD)await change(process.env.ADMIN_PASSWORD,true)
+if(!user()&&!local)throw Error('首次部署必须设置 ADMIN_PASSWORD，至少 12 个字符')
+const backups=()=>readdirSync(home).filter(f=>/^backup-\d{4}-\d\d-\d\d\.sqlite$/.test(f)).sort().reverse()
+let backing
+async function snapshot(){
+  if(backing)return backing
+  const target=path.join(home,'backup-'+nowCN().slice(0,10)+'.sqlite')
+  backing=backup(db,target+'.tmp').then(()=>{
+    renameSync(target+'.tmp',target)
+    for(const f of backups().slice(7))unlinkSync(path.join(home,f))
+    return target
+  }).finally(()=>{backing=null})
+  return backing
+}
+function maintain(){
+  guard.sweep()
+  for(const [k,v] of sessions)if(v<Date.now())sessions.delete(k)
+  for(const [k,v] of rates)if(v.until<Date.now())rates.delete(k)
+  if(user()&&read().data.settings.backup&&backups()[0]!=='backup-'+nowCN().slice(0,10)+'.sqlite')snapshot().catch(console.error)
+}
+setInterval(maintain,60000).unref()
+function throttle(key,max){
+  let r=rates.get(key)
+  if(!r||r.until<Date.now())rates.set(key,r={count:0,until:Date.now()+60000})
+  check(++r.count<=max,'操作频繁，请一分钟后再试',429)
+}
+async function body(req,max=8*1024*1024){
+  const parts=[]; let length=0
+  for await(const buf of req){length+=buf.length;check(length<=max,'请求内容过大',413);parts.push(buf)}
+  return Buffer.concat(parts)
+}
+function parse(buf){try{const v=JSON.parse(buf);check(v&&typeof v==='object');return v}catch{check(false,'请检查数据格式')}}
+function info(){
+  const state=read()
+  return {...state,now:nowCN(),media:all('SELECT id,name,length(bytes) AS size FROM media ORDER BY rowid DESC'),
+    comments:all('SELECT * FROM comments ORDER BY id DESC'),buffers:all('SELECT * FROM buffers ORDER BY updated DESC').map(x=>({...x,body:JSON.parse(x.body)})),
+    stats:{views:get('SELECT sum(n) AS n FROM views').n||0,today:get('SELECT n FROM views WHERE day=?',nowCN().slice(0,10))?.n||0,
+      version:process.version,bytes:statSync(file).size+(readdirSync(home).includes('blog.sqlite-wal')?statSync(file+'-wal').size:0),backups:backups()}}
+}
+const types={'.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.webp':'image/webp','.html':'text/html; charset=utf-8'}
+function format(b){
+  if(b.subarray(0,8).toString('hex')==='89504e470d0a1a0a')return 'image/png'
+  if(b.subarray(0,3).toString('hex')==='ffd8ff')return 'image/jpeg'
+  if(b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')return 'image/webp'
+  if(['GIF87a','GIF89a'].includes(b.toString('ascii',0,6)))return 'image/gif'
+  check(false,'仅支持 PNG、JPEG、WebP 和 GIF 图片')
+}
+async function handle(req,res){
+  const url=new URL(req.url,origin), route=url.pathname
+  const write=req.method==='POST'
+  const sid=req.headers.cookie?.match(/(?:^|;\s*)ringo=([a-f0-9]{64})(?:;|$)/)?.[1]
+  const logged=()=>sessions.get(sid)>Date.now()
+  const ip=clientAddress(req,!local&&process.env.TRUST_PROXY==='1')
+  const reply=(data,type='application/json; charset=utf-8',status=200)=>{
+    res.writeHead(status,{'Content-Type':type})
+    res.end(type.startsWith('application/json')?JSON.stringify(data):data)
+  }
+  const ok=()=>reply({ok:true})
+  const cookie=(token,age)=>res.setHeader('Set-Cookie',`ringo=${token}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Strict${secure?'; Secure':''}`)
+  res.setHeader('Cache-Control','no-store')
+  res.setHeader('X-Content-Type-Options','nosniff')
+  res.setHeader('Referrer-Policy','same-origin')
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+  check(write||req.method==='GET'||req.method==='HEAD','请求方法无效',405)
+  if(route==='/healthz')return ok()
+  check(req.headers.host===new URL(origin).host,'请使用 '+origin+' 访问',403)
+  if(write)check(req.headers.origin===origin&&req.headers['x-ringo']==='1','请求来源无效',403)
+  if(route==='/api/session'&&!write)return reply({logged:logged(),setup:!user()&&local})
+  if(route.startsWith('/api/')){
+    if(route==='/api/login'&&write){
+      throttle('login'+ip,12)
+      const input=parse(await body(req,2048))
+      await guard.verify(ip,async()=>{
+        if(input.setup){check(local&&!user(),'已完成初始化',409);await change(input.password,true)}
+        else await verify(input.password)
+      })
+      if(sid)sessions.delete(sid)
+      const token=randomBytes(32).toString('hex')
+      sessions.set(token,Date.now()+43200000);cookie(token,43200);return ok()
+    }
+    if(route==='/api/comment'&&write){
+      throttle('comment'+ip,5)
+      const {slug,author,body:text}=parse(await body(req,8192))
+      const {data}=read()
+      check(data.settings.comments&&data.posts.some(p=>p.slug===slug&&live(p)&&p.allowComments),'留言未开放',403)
+      check(typeof author==='string'&&author.trim()&&author.length<=40&&typeof text==='string'&&text.trim()&&text.length<=1000,'请检查昵称和留言内容')
+      run('INSERT INTO comments(slug,author,body,created) VALUES(?,?,?,?)',slug,author.trim(),text.trim(),nowCN())
+      return ok()
+    }
+    check(logged(),'请重新登录',401)
+    if(route==='/api/state'&&!write)return reply(info())
+    check(write,'请求方法无效',405)
+    if(route==='/api/backup'){
+      const f=await snapshot()
+      res.setHeader('Content-Disposition','attachment; filename="ringo-'+nowCN().slice(0,10)+'.sqlite"')
+      res.setHeader('Content-Type','application/octet-stream')
+      return createReadStream(f).on('error',()=>res.destroy()).pipe(res)
+    }
+    const buf=await body(req,route==='/api/upload'?12*1024*1024:8*1024*1024)
+    check(logged(),'请重新登录',401)
+    if(route==='/api/upload'){
+      const id=randomUUID(),name=(url.searchParams.get('name')||'图片').slice(0,160)
+      run('INSERT INTO media VALUES(?,?,?,?)',id,name,format(buf),buf)
+      return reply({id,name,size:buf.length})
+    }
+    const input=parse(buf)
+    switch(route){
+      case '/api/logout':sessions.delete(sid);cookie('',0);return ok()
+      case '/api/password':
+        await guard.verify(ip,async()=>{check(logged(),'请重新登录',401);await verify(input.current);await change(input.password)})
+        cookie('',0);return ok()
+      case '/api/preview':check(typeof input.body==='string'&&input.body.length<=300000);return reply({html:markdown(input.body)})
+      case '/api/buffer':{
+        check(typeof input.id==='string'&&/^[a-z0-9-]{1,100}$/.test(input.id))
+        if(input.post){
+          check(input.rev===read().rev,'其他页面已保存更改，请刷新后继续',409)
+          check(buf.length<1500000,'草稿过大')
+          run('INSERT OR REPLACE INTO buffers VALUES(?,?,?)',input.id,JSON.stringify(input.post),nowCN())
+        }else run('DELETE FROM buffers WHERE id=?',input.id)
+        return ok()
+      }
+      case '/api/moderate':{
+        check(Number.isInteger(input.id))
+        if(input.action==='delete')run('DELETE FROM comments WHERE id=?',input.id)
+        else run('UPDATE comments SET approved=? WHERE id=?',input.action==='approve'?1:0,input.id)
+        return ok()
+      }
+      case '/api/remove-image':{
+        check(typeof input.id==='string'&&/^[a-f0-9-]{36}$/.test(input.id))
+        const ref='/media/'+input.id
+        check(!get('SELECT id FROM site WHERE instr(body,?)',ref)&&!get('SELECT id FROM buffers WHERE instr(body,?)',ref),'这张图仍在使用，请先解除引用')
+        run('DELETE FROM media WHERE id=?',input.id);return ok()
+      }
+      case '/api/save':{
+        const previous=read()
+        check(previous.rev===input.rev,'另一窗口已更新内容。请复制当前修改，再刷新页面',409)
+        validate(input.data,id=>get('SELECT id FROM media WHERE id=?',id))
+        const serialized=JSON.stringify(input.data)
+        check(Buffer.byteLength(serialized)<7900000,'文章及设置总量超过当前限制')
+        db.exec('BEGIN IMMEDIATE')
+        try{
+          run('UPDATE site SET rev=rev+1,body=? WHERE id=1',serialized)
+          if(input.buffer)run('DELETE FROM buffers WHERE id=?',input.buffer)
+          for(const p of previous.data.posts)if(!input.data.posts.some(a=>a.slug===p.slug)){
+            if(input.rename&&input.rename.old===p.slug&&input.data.posts.some(a=>a.slug===input.rename.next))
+              run('UPDATE comments SET slug=? WHERE slug=?',input.rename.next,p.slug)
+            else run('DELETE FROM comments WHERE slug=?',p.slug)
+          }
+          db.exec('COMMIT')
+        }catch(err){db.exec('ROLLBACK');throw err}
+        return reply(info())
+      }
+      default:check(false,'接口不存在',404)
+    }
+  }
+  if(route==='/admin'){res.writeHead(302,{Location:'/admin/'});return res.end()}
+  const asset=route==='/admin/'?'/admin/index.html':route
+  if(/^\/(?:admin|assets)\/[\w-]+\.(?:js|css|svg|webp|html)$/.test(asset)){
+    let content
+    try{content=readFileSync(path.join(root,asset))}catch{check(false,'文件不存在',404)}
+    if(asset.startsWith('/assets/')&&/\.(webp|svg)$/.test(asset))res.setHeader('Cache-Control','public,max-age=86400')
+    return reply(content,types[path.extname(asset)])
+  }
+  if(route.startsWith('/media/')){
+    const image=get('SELECT type,bytes FROM media WHERE id=?',route.slice(7))
+    check(image,'图片不存在',404)
+    res.setHeader('Cache-Control','public,max-age=3600')
+    return reply(image.bytes,image.type)
+  }
+  const {data}=read()
+  const html=render(route,data,slug=>all('SELECT * FROM comments WHERE slug=? AND approved=1 ORDER BY id DESC',slug))
+  if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
+  if(req.method==='GET'&&data.settings.stats&&!logged())run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
+  return reply(html,types['.html'])
+}
+http.createServer((req,res)=>handle(req,res).catch(err=>{
+  if(!err.status)console.error(err)
+  if(res.headersSent)return res.destroy()
+  if(err.status===429)res.setHeader('Retry-After',String(err.retryAfter||60))
+  res.writeHead(err.status||500,{'Content-Type':'application/json; charset=utf-8'})
+  res.end(JSON.stringify({error:err.status?err.message:'保存或读取失败，请检查服务器日志'}))
+})).listen(port,host,()=>console.log('Ringo Blog '+origin+'/admin/'))

@@ -1,6 +1,35 @@
 {$DOMAIN} {
-    encode zstd gzip
-    reverse_proxy blog:4317 {
-        header_up X-Real-IP {remote_host}
-    }
+	encode zstd gzip
+	reverse_proxy blog:4317 {
+		header_up X-Real-IP {remote_host}
+	}
 }
+
+(roco) {
+	{$ROCO_DOMAIN} {
+		encode zstd gzip
+
+		request_body {
+			max_size {$ROCO_MAX_REQUEST_SIZE:32MB}
+		}
+
+		reverse_proxy roco-world:3000
+
+		header {
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			Strict-Transport-Security "max-age=31536000"
+			Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+			-Server
+		}
+
+		log {
+			output stdout
+			format console
+		}
+	}
+}
+
+# Compose enables the gallery site only when ROCO_DOMAIN is set.
+{$ROCO_IMPORT}

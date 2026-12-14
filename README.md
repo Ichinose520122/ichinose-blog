@@ -62,26 +62,77 @@ node restore.mjs ringo-2026-12-14.sqlite data-restored
 - 同一来源在 15 分钟内累计 5 次验证失败，暂停该来源验证 15 分钟。验证成功会清除该来源的失败记录。
 - 所有来源在 15 分钟内累计 12 次失败时，账号进入 5 秒冷却。继续失败会延长间隔，最长 60 秒。冷却期间的请求不会延长冷却。
 - 触发限制时返回 HTTP 429 和 `Retry-After`。失败时间和来源摘要写入 SQLite，重启后仍生效，定期清理过期记录。单进程同时只执行一次管理密码校验。设计面向单实例。
-- 默认使用连接来源地址。随附的 Compose 仅通过 Caddy 对外提供服务，由 Caddy 覆盖 `X-Real-IP`，应用容器启用 `TRUST_PROXY=1`。自行部署时，仅在应用端口只允许可信代理访问且代理覆盖该请求头时启用。部署在 CDN 后方还需配置可信代理链，避免多个访客共享同一来源配额。
+- 应用默认使用连接来源地址。随附的双容器配置仅通过 Caddy 对外提供服务，由 Caddy 覆盖 `X-Real-IP`，应用容器启用 `TRUST_PROXY=1`。自行部署时，仅在应用端口只允许可信代理访问且代理覆盖该请求头时启用。部署在 CDN 后方还需配置可信代理链，避免多个访客共享同一来源配额。
 
 ## VPS 部署
 
-内置 [compose.yaml](compose.yaml) 适合拥有独立域名且 80、443 端口空闲的主机。服务使用两个容器，Caddy 对外提供 HTTPS，Node.js 在容器网络内监听 4317。
+两份配置任选其一。两个项目同机时，推荐由博客统一管理两个域名的 HTTPS 和证书。
 
-1. 将域名解析到主机，取得项目中的 `compose.yaml`、`Caddyfile` 和 `.env.example`，复制 `.env.example` 为 `.env`。
-2. 将 `DOMAIN` 设为实际主机名，如 `blog.example.com`。为 `ADMIN_PASSWORD` 填入独立的高强度初始密码，建议使用密码管理器生成的至少 24 位随机字母和数字。勿提交 `.env`。
-3. 在项目目录执行以下命令。
+| 文件 | 服务 | 入口 |
+| --- | --- | --- |
+| [compose.yaml](compose.yaml)（默认） | 博客和 Caddy | TCP 80、443 和 UDP 443。博客走私有网络，Caddy 通过 `ichinose-roco` 访问可选图库 |
+| [compose.app.yaml](compose.app.yaml) | 仅博客 | 由已有代理通过 `ichinose-blog:4317` 访问，不发布主机端口 |
+
+### 博客统一代理
+
+1. 将两个域名解析到同一台服务器。使用 `main` 分支的 `compose.yaml`、[Caddyfile](Caddyfile) 和 [.env.example](.env.example)。在博客目录执行以下命令。外部网络只需创建一次，即使暂时只提供博客也需创建。
 
 ```sh
-docker compose pull
-docker compose up -d
-docker compose logs --tail=80 blog caddy
+docker network inspect ichinose-roco >/dev/null 2>&1 || docker network create ichinose-roco
+cp -n .env.example .env
+chmod 600 .env
 ```
 
-4. 访问自己域名下的 `/admin/`，登录后修改管理员密码。首次初始化成功后可以清空 `.env` 内的 `ADMIN_PASSWORD` 并执行 `docker compose up -d --force-recreate blog`。此变量只在空数据库上设置初始密码。
-5. 数据位于独立的 `blog_data` 卷，不会自动导入 Windows 本地数据库。迁移时使用备份文件，在停止博客容器后向空数据卷恢复。升级前保留备份，避免删除数据卷。
+2. 编辑博客自己的 `.env`。域名不带协议或路径。`DOMAIN` 填博客主页域名，`ROCO_DOMAIN` 填不同的图库域名，留空则仅启用博客。首次启动前用密码管理器生成至少 24 位的独立随机密码，填入 `ADMIN_PASSWORD`。不要复用图库的密码或提交 `.env`。
 
-已有反向代理时不要重复占用 80 或 443。可仅运行 blog 服务，将 4317 映射至主机回环地址，使用已有代理转发，并保留 Host、覆盖 X-Real-IP。原生运行时将 `SITE_ORIGIN` 设为完整 HTTPS 来源，如 `https://blog.example.com`，末尾不加斜杠。首次启动必须提供 `ADMIN_PASSWORD`。应用不依赖静态托管服务。
+```dotenv
+DOMAIN=example.com
+ROCO_DOMAIN=roco.example.com
+ROCO_MAX_REQUEST_SIZE=32MB
+```
+
+3. 双站部署时，图库使用 [roco-world 默认配置](https://github.com/Ichinose520122/roco-world/blob/main/compose.yaml)，通过网络别名 `roco-world:3000` 访问。已有图库占用 80/443 时，先按下方迁移步骤操作。新装时先在图库目录配置独立的 `.env` 并执行 `docker compose up -d --no-build --wait app`，再在博客目录执行以下命令。将示例域名换成实际值，仅启用博客时跳过图库相关步骤。
+
+```sh
+docker compose config --quiet
+docker compose pull
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+docker compose up -d
+docker compose logs --tail=80 blog caddy
+curl -fsS https://example.com/healthz
+curl -fsS https://roco.example.com/healthz
+```
+
+4. 访问博客的 `/admin/`，登录后修改管理员密码。首次初始化成功后可清空 `.env` 内的 `ADMIN_PASSWORD` 并执行 `docker compose up -d --force-recreate blog`。此变量只在空数据库上设置初始密码。
+
+博客使用独立的 `blog_data` 卷，不会自动导入 Windows 本地数据库。迁移时使用备份文件，在停止博客容器后向空数据卷恢复。更新域名或替换 Caddyfile 后，在博客目录验证配置并执行 `docker compose up -d --no-deps --force-recreate caddy`。更新图库应用无需重启 Caddy。
+
+### 从图库自带的 Caddy 迁移
+
+先备份图库，保留原目录、项目名、数据卷和 `.env`。如图库已设置 `COMPOSE_FILE=compose.caddy.yaml`，请先移除该行。将图库原来的 `DOMAIN` 和 `MAX_REQUEST_SIZE` 分别填入博客的 `ROCO_DOMAIN` 和 `ROCO_MAX_REQUEST_SIZE`。先创建上述网络，拉取两边镜像，在博客目录运行上述配置验证命令和 `docker compose up -d blog`。以下命令假定两个仓库为同级目录，图库使用默认数据卷，且两边已更新到新版配置。若有额外图片卷，继续叠加原来的图片卷配置。
+
+```sh
+cd ../roco-world
+docker compose -f compose.caddy.yaml stop caddy
+docker compose up -d --no-build --wait app
+cd ../ichinose-blog
+docker compose up -d caddy
+curl -fsS https://example.com/healthz
+curl -fsS https://roco.example.com/healthz
+```
+
+切换期间会有短暂停机。博客的 Caddy 会使用自己的证书卷为图库申请证书。验证成功后，在图库目录执行 `docker compose -f compose.caddy.yaml rm -f caddy` 清理已停止的旧代理容器，保留原证书卷。若切换失败，在博客目录执行 `docker compose stop caddy` 释放端口，再到图库目录执行 `docker compose -f compose.caddy.yaml up -d --no-build` 恢复原入口。不要执行 `down -v`。
+
+### 仅运行博客应用
+
+在博客 `.env` 中设置 `DOMAIN`、初始密码和 `COMPOSE_FILE=compose.app.yaml`，将 `BLOG_PROXY_NETWORK` 指向已有代理所在的专用 Docker 网络，默认为 `ichinose-blog`。仅允许可信代理与博客加入该网络。代理须保留 Host 并覆盖 X-Real-IP。若从带 Caddy 的配置切换，请先用 `docker compose -f compose.yaml stop caddy` 释放端口。
+
+```sh
+docker compose pull blog
+docker compose up -d blog
+```
+
+原生运行时将 `SITE_ORIGIN` 设为完整 HTTPS 来源，如 `https://blog.example.com`，末尾不加斜杠。首次启动必须提供 `ADMIN_PASSWORD`。
 
 ## 本地构建与测试
 

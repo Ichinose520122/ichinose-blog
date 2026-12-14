@@ -18,15 +18,28 @@ services:
     restart: unless-stopped
     environment:
       DOMAIN: "${DOMAIN:?Set DOMAIN in .env}"
+      ROCO_DOMAIN: "${ROCO_DOMAIN:-}"
+      ROCO_IMPORT: "${ROCO_DOMAIN:+import roco}"
+      ROCO_MAX_REQUEST_SIZE: "${ROCO_MAX_REQUEST_SIZE:-32MB}"
+    networks:
+      - default
+      - roco
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       - blog
+
+networks:
+  roco:
+    external: true
+    name: ichinose-roco
+
 volumes:
   blog_data:
   caddy_data:

@@ -123,13 +123,24 @@ document.addEventListener('keydown', event => {
     openSearch()
   }
 })
+// Keep the admin link visible on small screens and move secondary actions into the menu.
+const compact=matchMedia('(max-width: 880px)')
+const github=document.querySelector('.actions [aria-label="GitHub"]')
+function fitHeader(){
+  if(!menu)return
+  for(const item of [toggle,github].filter(Boolean)){
+    if(compact.matches)navigation.append(item)
+    else document.querySelector('.admin-entry').before(item)
+  }
+}
+compact.addEventListener('change',fitHeader)
+fitHeader()
 const filters = document.querySelector('.filters')
 if (filters) {
   filters.hidden = false
-  filters.addEventListener('click', event => {
-    const button = event.target.closest('button')
-    if (!button) return
-    const group = button.dataset.group
+  const buttons=[...filters.querySelectorAll('button')]
+  function chooseGroup(button){
+    const group=button.dataset.group
     for (const b of filters.children) b.setAttribute('aria-pressed', String(button === b))
     for (const card of document.querySelectorAll('[data-category]')) {
       card.hidden = !!group && card.dataset.category !== group
@@ -137,6 +148,18 @@ if (filters) {
     for (const row of document.querySelectorAll('[data-topics]')) {
       row.hidden = !!group && !JSON.parse(row.dataset.topics).includes(group)
     }
+  }
+  const readGroup=()=>chooseGroup(buttons.find(b=>b.dataset.group===new URL(location.href).searchParams.get('group'))||buttons[0])
+  readGroup()
+  window.addEventListener('popstate',readGroup)
+  filters.addEventListener('click',event=>{
+    const button=event.target.closest('button')
+    if(!button)return
+    const url=new URL(location.href)
+    if(button.dataset.group)url.searchParams.set('group',button.dataset.group)
+    else url.searchParams.delete('group')
+    if(url.href!==location.href)history.pushState(null,'',url)
+    chooseGroup(button)
   })
 }
 document.querySelector('.reply')?.addEventListener('submit',async event=>{
@@ -151,3 +174,102 @@ document.querySelector('.reply')?.addEventListener('submit',async event=>{
   }catch(err){output.textContent=err.message}
   finally{f.querySelector('button').disabled=false}
 })
+
+async function startAlbum(album){
+  let list=[]
+  try{
+    const response=await fetch('/api/photos')
+    if(response.ok)list=await response.json()
+  }catch{ /* Keep the local illustration. */ }
+  if(!list.length)return
+  for(let i=list.length-1;i>0;i--){
+    const random=Math.floor(Math.random()*(i+1))
+    ;[list[i],list[random]]=[list[random],list[i]]
+  }
+  const controls=album.querySelector('.slide-buttons')
+  const [prev,pause,next]=controls.children
+  const link=album.querySelector('a')
+  let pos=-1, busy=false, paused=matchMedia('(prefers-reduced-motion: reduce)').matches
+  const label=()=>pause.textContent=paused?'播放':'暂停'
+  label()
+  async function move(step){
+    if(busy||!list.length)return
+    busy=true
+    try{
+      for(let tries=0;tries<list.length;tries++){
+        pos=(pos+step+list.length)%list.length
+        const item=list[pos],img=new Image()
+        img.referrerPolicy='no-referrer'
+        img.src=item.src
+        try{await img.decode()}catch{continue}
+        link.querySelector('img').replaceWith(img)
+        link.href=item.href
+        const caption=['未分类','未分组','未命名'].includes(item.label)?'小洛克的冒险':item.label
+        link.querySelector('span').firstChild.textContent=caption+' '
+        controls.hidden=list.length<2
+        return
+      }
+    }finally{busy=false}
+  }
+  prev.onclick=()=>move(-1)
+  next.onclick=()=>move(1)
+  pause.onclick=()=>{paused=!paused;label()}
+  const tick=()=>{
+    const rect=album.getBoundingClientRect()
+    if(!paused&&!document.hidden&&rect.bottom>0&&rect.top<innerHeight&&!link.matches(':focus'))move(1)
+  }
+  await move(1)
+  if(list.length>1&&!controls.hidden)setInterval(tick,Number(album.dataset.seconds)*1000)
+}
+const album=document.querySelector('.album')
+if(album)startAlbum(album)
+
+const articleBody=document.querySelector('.article-body')
+if(articleBody&&articleBody.textContent.length>1200){
+  const headings=[...articleBody.querySelectorAll('h2,h3')]
+  if(headings.length>=3){
+    const toc=document.createElement('details')
+    toc.className='toc'
+    const title=document.createElement('summary')
+    title.textContent='文章目录 · '+headings.length+' 节'
+    toc.append(title)
+    headings.forEach((h,index)=>{
+      h.id='section-'+(index+1)
+      const a=document.createElement('a')
+      a.href='#'+h.id
+      a.textContent=h.textContent
+      if(h.tagName==='H3')a.className='subheading'
+      toc.append(a)
+    })
+    articleBody.before(toc)
+    if(/^#section-\d+$/.test(location.hash))document.querySelector(location.hash)?.scrollIntoView()
+  }
+}
+for(const code of document.querySelectorAll('.article-body pre code')){
+  const button=document.createElement('button')
+  button.textContent='复制代码'
+  button.onclick=async()=>{
+    try{await navigator.clipboard.writeText(code.textContent);button.textContent='已复制'}
+    catch{button.textContent='请手动复制'}
+    setTimeout(()=>button.textContent='复制代码',1600)
+  }
+  code.parentNode.prepend(button)
+}
+for(const image of document.querySelectorAll('.article-body img,article.prose > .wide,.moment img')){
+  if(image.closest('a'))continue
+  const button=document.createElement('button')
+  button.className='zoom'
+  button.setAttribute('aria-label','放大查看 '+(image.alt||'图片'))
+  image.replaceWith(button)
+  button.append(image)
+  button.onclick=()=>{
+    const viewer=document.createElement('dialog')
+    viewer.className='viewer'
+    viewer.setAttribute('aria-label','放大图片，点击关闭')
+    viewer.append(image.cloneNode())
+    viewer.onclick=()=>viewer.close()
+    viewer.onclose=()=>viewer.remove()
+    document.body.append(viewer)
+    viewer.showModal()
+  }
+}

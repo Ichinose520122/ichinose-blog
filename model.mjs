@@ -7,7 +7,11 @@ export const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;')
 export const builtin=['seaside','music','gallery','cinema'].map(x=>'/assets/'+x+'.webp').concat('/assets/apple.svg')
 export const nowCN=()=>new Date(Date.now()+28800000).toISOString().slice(0,16)
 export const live=p=>p.status==='published'||(p.status==='scheduled' && p.publishAt<=nowCN())
-export const defaults={commentGap:20,commentTenMinutes:5,commentDay:20,showUpdates:true,showPhotos:true,showNotes:true,guestbook:true,photoInterval:8,updateLimit:4}
+export const defaults={
+  commentGap:20,commentTenMinutes:5,commentDay:20,showUpdates:true,showPhotos:true,showNotes:true,guestbook:true,photoInterval:8,updateLimit:4,
+  showRecentComments:true,recentCommentPosition:'updates',recentCommentLimit:3,recentCommentSource:'all',
+  showCommentAvatar:true,showCommentReply:true,showCommentSource:true
+}
 export const initial={
   notes:[],
   settings:{...defaults,...profile,logo:builtin[4],banner:builtin[0],accent:'#2378ce',heroColor:'#123253',theme:'light',
@@ -72,6 +76,9 @@ export function validate(data,hasImage){
   str(s.site,24,true);str(s.name,28,true);str(s.tagline,100)
   picture(s.logo);picture(s.banner)
   requireThat(['light','dark','auto'].includes(s.theme)&&['kai','sans','serif'].includes(s.font))
+  requireThat(['updates','album'].includes(s.recentCommentPosition),'请选择最近留言位置')
+  requireThat(['all','guestbook','posts'].includes(s.recentCommentSource),'请选择最近留言来源')
+  requireThat(Number.isInteger(s.recentCommentLimit)&&s.recentCommentLimit>=1&&s.recentCommentLimit<=10,'最近留言条数应为 1 到 10 的整数')
   for(const c of [s.accent,s.heroColor])requireThat(/^#[\da-f]{6}$/i.test(c))
   for(const [key,min,max] of [['commentGap',5,300],['commentTenMinutes',1,30],['commentDay',1,200],['photoInterval',4,60],['updateLimit',1,10],['limit',1,30],['featured',1,30],['radius',0,32],['heroHeight',18,45],['position',0,100],['shade',0,90],['width',940,1450]])
     requireThat(Number.isInteger(s[key])&&s[key]>=min&&s[key]<=max,'数值需要在 '+min+' 到 '+max+' 之间')

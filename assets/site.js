@@ -130,7 +130,7 @@ function fitHeader(){
   if(!menu)return
   for(const item of [toggle,github].filter(Boolean)){
     if(compact.matches)navigation.append(item)
-    else document.querySelector('.admin-entry').before(item)
+    else document.querySelector('.guestbook-entry, .admin-entry').before(item)
   }
 }
 compact.addEventListener('change',fitHeader)

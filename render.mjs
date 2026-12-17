@@ -11,8 +11,50 @@ function messages(slug,items){
     <input type="text" name="website" class="leave-empty" aria-hidden="true" tabindex="-1" autocomplete="off">
     <small>为防止刷屏，提交时会随留言保存来源 IP，仅供站长管理，不会公开。</small>
     <button>提交留言</button><output role="status"></output></form>
-    ${items.map(c=>`<section class="message"><strong>${e(c.author)}</strong><time>${e(c.created.replace('T',' '))}</time>
+    ${items.map(c=>`<section class="message" id="message-${c.id}"><strong>${e(c.author)}</strong><time>${e(c.created.replace('T',' '))}</time>
       <p>${e(c.body)}</p>${c.reply?`<div class="owner"><strong>站长回复</strong><time>${e(c.replied.replace('T',' '))}</time><p>${e(c.reply)}</p></div>`:''}</section>`).join('')}`
+}
+const graphemes=new Intl.Segmenter('zh-CN',{granularity:'grapheme'})
+function commentAvatar(author){
+  const initial=graphemes.segment(author.trim()).containing(0)?.segment||'客'
+  let hue=0
+  for(const char of author)hue=(hue*31+char.codePointAt(0))%360
+  return `<span class="comment-avatar" style="--hue:${hue}" aria-hidden="true">${e(initial)}</span>`
+}
+function commentListing(s,posts,getComments,page=0){
+  if(!s.showRecentComments)return ''
+  const sources=new Map()
+  if(s.guestbook&&s.recentCommentSource!=='posts')sources.set('@guestbook',{url:'/guestbook',title:'独立留言板'})
+  if(s.comments&&s.recentCommentSource!=='guestbook')for(const post of posts){
+    if(post.allowComments)sources.set(post.slug,{url:'/'+post.slug+'.html',title:post.title})
+  }
+  if(!sources.size)return ''
+  const pageSize=15
+  const items=getComments?.([...sources.keys()],page?pageSize+1:s.recentCommentLimit,page?(page-1)*pageSize:0)??[]
+  if(!items.length)return ''
+  const cards=`<div class="recent-messages">${items.slice(0,pageSize).map(c=>{
+    const source=sources.get(c.slug)
+    return `<a href="${source.url}#message-${c.id}">
+      <div class="comment-author">${s.showCommentAvatar?commentAvatar(c.author):''}
+        <strong><bdi>${e(c.author)}</bdi></strong>
+        ${s.showDate?`<time datetime="${e(c.created)}+08:00">${e(c.created.replace('T',' '))}</time>`:''}
+      </div>
+      <p>${e(c.body)}</p>
+      ${s.showCommentReply&&c.reply?`<div class="recent-reply"><strong>站长</strong><p>${e(c.reply)}</p></div>`:''}
+      ${s.showCommentSource?`<small>来自 ${e(source.title)} ${icon('arrow')}</small>`:''}
+    </a>`
+  }).join('')}</div>`
+  if(page){
+    const pager=page>1||items.length>pageSize?`<nav class="pager" aria-label="留言分页">
+      ${page>1?`<a rel="prev" href="/comments?page=${page-1}">上一页</a>`:'<span></span>'}
+      <span>第 ${page} 页</span>
+      ${items.length>pageSize?`<a rel="next" href="/comments?page=${page+1}">下一页</a>`:'<span></span>'}
+    </nav>`:''
+    return cards+pager
+  }
+  return `<section class="side-section guestbook-card" aria-label="最近留言">
+    <div class="heading"><h2>${icon('chat')}最近留言</h2><a class="more" href="/comments">全部留言 ${icon('arrow')}</a></div>
+    ${cards}</section>`
 }
 function activity(s,notes,posts){
   if(!s.showUpdates)return ''
@@ -91,8 +133,7 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
   const projects=data.projects.filter(p=>!p.hidden)
   const posts=data.posts.filter(live).sort(byDate)
   const notes=publicNotes(data)
-  const nav=[...s.nav]
-  if(s.guestbook&&!nav.some(item=>item.url==='/guestbook'))nav.push({name:'留言板',url:'/guestbook'})
+  const nav=s.nav.filter(item=>item.url!=='/guestbook')
   const github='https://github.com/'+encodeURIComponent(s.github)
   const ext='target="_blank" rel="noopener noreferrer"'
   const more=(page,label)=>`<a class="more" href="/${page}.html">${e(label)}${icon('arrow')}</a>`
@@ -105,7 +146,8 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     const featured=projects.filter(p=>p.featured).slice(0,s.featured)
     const side=s.showProjects&&featured.length
     const updates=activity(s,notes,params.has('category')||params.has('page')?[]:posts)
-    const short=posts.length<=3&&side&&s.showPhotos
+    const comments=commentListing(s,posts,getComments)
+    const belowAlbum=s.recentCommentPosition==='album'&&s.showPhotos
     const labels={fiora:'去聊天','roco-world':'翻相册','fiora-watch':'看电影','ip-query':'查 IP'}
     const quick=side&&s.showShortcuts&&featured.some(p=>p.url)?`<nav class="quick-projects wrap" aria-label="常用项目">${featured.slice(0,4).map(p=>`<a href="${e(p.url||p.source)}" ${ext}><span class="tile ${p.color}">${icon(p.icon)}</span><span>${e(p.shortLabel||p.url&&Object.hasOwn(labels,p.repo)&&labels[p.repo]||p.name)}</span></a>`).join('')}</nav>`:''
     const album=s.showPhotos?slideshow(s):''
@@ -126,9 +168,16 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
       </svg></section>`:`<h1 class="sr-only">${e(s.name)}</h1>`}
     ${s.announcement?`<div class="wrap notice">${e(s.announcement)}</div>`:''}
     ${quick}
-    <div class="wrap columns ${side||updates||album?'':'solo'}">${homeFeed(posts,s,params,meta)}
-      ${side||updates||album?`<aside class="sidebar">${side?`<div class="heading"><h2>${icon('boxes')}${e(s.projectTitle)}</h2>${more('projects','全部项目')}</div><div class="featured">${featured.map(row).join('')}</div>`:''}${album}${short?'':updates}</aside>`:''}
-    ${short?updates:''}</div>`
+    <div class="wrap columns ${side||album?'':'solo'}">${homeFeed(posts,s,params,meta)}
+      ${side||album?`<aside class="sidebar">${side?`<div class="heading"><h2>${icon('boxes')}${e(s.projectTitle)}</h2>${more('projects','全部项目')}</div><div class="featured">${featured.map(row).join('')}</div>`:''}${album}${belowAlbum?comments:''}</aside>`:''}
+      ${updates}${belowAlbum?'':comments}</div>`
+  }else if(path==='/comments'&&s.showRecentComments){
+    title='全部留言'
+    const page=Number(params.get('page')||1)
+    if(!Number.isSafeInteger(page)||page<1||page>1000000)return null
+    const listing=commentListing(s,posts,getComments,page)
+    if(page>1&&!listing)return null
+    main=`<div class="wrap inner narrow comment-archive"><h1>全部留言</h1>${listing||'<p>还没有公开留言。</p>'}</div>`
   }else if(path==='/notes'&&s.showNotes){
     title='碎碎念'
     main=`<div class="wrap inner narrow"><h1>碎碎念</h1>
@@ -187,6 +236,7 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     <header><div class="wrap bar"><a href="/" class="brand"><img src="${e(s.logo)}" width="34" height="34" alt=""><span>${e(s.site)}</span></a>
     <nav class="nav" aria-label="主导航" id="navigation">${nav.map(l=>`<a href="${e(l.url)}" ${(l.url===path||(home&&l.url==='/'))?'aria-current="page"':''}>${e(l.name)}</a>`).join('')}</nav>
     <div class="actions"><button id="openSearch" aria-label="搜索" title="搜索文章和项目 (/)" ${s.showSearch?'':'hidden'}>${icon('search')}</button><button id="theme" aria-label="切换主题" ${s.showTheme?'':'hidden'}>${icon('moon')}${icon('sun')}</button>${s.showGithub?`<a href="${github}" ${ext} aria-label="GitHub">${icon('github')}</a>`:''}
+    ${s.guestbook?`<a class="guestbook-entry" href="/guestbook"${path==='/guestbook'?' aria-current="page"':''}>${icon('chat')}留言板</a>`:''}
     <a class="admin-entry" href="/admin/" aria-label="管理后台" rel="nofollow">${icon('admin')}<span><span class="expanded-label">管理</span>后台</span></a>
     ${nav.length?`<button id="menu" aria-controls="navigation" aria-label="导航菜单" aria-expanded="false">${icon('menu')}${icon('close')}</button>`:''}</div></div></header>
     <main id="main">${main}</main><footer><div class="wrap"><span>${e(s.footer||'© '+new Date().getFullYear()+' '+s.name)}</span>${s.showNotes?'<a href="/notes">碎碎念</a>':''}${s.guestbook?'<a href="/guestbook">留言板</a>':''}${s.showGithub?`<a href="${github}" ${ext}>GitHub ${icon('out')}</a>`:''}</div></footer>

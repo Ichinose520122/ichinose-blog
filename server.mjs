@@ -25,6 +25,7 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=
   CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt TEXT, hash TEXT);
   CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY,name TEXT,type TEXT,bytes BLOB);
   CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,slug TEXT,author TEXT,body TEXT,created TEXT,approved INTEGER DEFAULT 0);
+  CREATE INDEX IF NOT EXISTS public_comments ON comments(slug,approved,id DESC);
   CREATE TABLE IF NOT EXISTS views(day TEXT PRIMARY KEY,n INTEGER);
   CREATE TABLE IF NOT EXISTS aliases(old TEXT PRIMARY KEY,slug TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS revisions(id INTEGER PRIMARY KEY,slug TEXT,created TEXT,kind TEXT,body TEXT);
@@ -314,7 +315,12 @@ async function handle(req,res){
       return res.end()
     }
   }
-  const html=render(route,data,slug=>all('SELECT c.author,c.body,c.created,r.body AS reply,r.created AS replied FROM comments c LEFT JOIN replies r USING(id) WHERE c.slug=? AND c.approved=1 ORDER BY c.id DESC',slug),url.searchParams,origin)
+  const html=render(route,data,(sources,limit=-1,offset=0)=>all(
+    `SELECT c.id,c.slug,c.author,c.body,c.created,r.body AS reply,r.created AS replied
+     FROM comments c LEFT JOIN replies r USING(id)
+     WHERE c.approved=1 AND c.slug IN (SELECT value FROM json_each(?))
+     ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+    JSON.stringify(Array.isArray(sources)?sources:[sources]),limit,offset),url.searchParams,origin)
   if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
   if(req.method==='GET'&&data.settings.stats&&!logged())run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
   return reply(html,types['.html'])

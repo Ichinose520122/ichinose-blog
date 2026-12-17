@@ -348,7 +348,17 @@ function style(){
   <div class="form two">${field('accent','主题色',s.accent,'color')}${field('heroColor','主图文字色',s.heroColor,'color')}
   ${select('theme','访客默认主题',s.theme,[['light','浅色'],['dark','深色'],['auto','跟随系统']])}
   ${select('font','主图字体',s.font,[['kai','楷体'],['serif','衬线'],['sans','无衬线']])}
-  ${num('heroHeight','桌面高度 vw',18,45)}${num('position','手机焦点 %',0,100)}${num('shade','压暗程度 %',0,90)}${num('radius','图片圆角 px',0,32)}</div></div>`)}</div><div>
+  ${num('heroHeight','桌面高度 vw',18,45)}${num('position','手机焦点 %',0,100)}${num('shade','压暗程度 %',0,90)}${num('radius','图片圆角 px',0,32)}</div></div>`)}
+  ${panel('最近留言',`<div class="form">
+    ${toggle('showRecentComments','首页展示最近留言',s.showRecentComments)}
+    ${select('recentCommentPosition','展示位置',s.recentCommentPosition,[['updates','最近动态下方（整行）'],['album','冒险相册下方（侧栏）']])}
+    ${num('recentCommentLimit','首页留言条数',1,10)}
+    ${select('recentCommentSource','留言来源',s.recentCommentSource,[['all','全部公开留言'],['guestbook','仅独立留言板'],['posts','仅文章评论']])}
+    ${toggle('showCommentAvatar','昵称头像',s.showCommentAvatar)}
+    ${toggle('showCommentReply','站长回复',s.showCommentReply)}
+    ${toggle('showCommentSource','来源名称',s.showCommentSource)}
+    <small>仅展示审核通过的公开留言。相册关闭时，留言移至页面下方。这里的设置不影响顶栏留言板入口和原文。</small>
+  </div>`)}</div><div>
   ${panel('首页布局',`<div class="form two">${field('postTitle','文章栏目标题',s.postTitle)}${field('projectTitle','项目栏目标题',s.projectTitle)}${num('limit','文章数量',1,30)}${num('featured','精选项目数量',1,30)}${num('width','内容宽度 px',940,1450)}</div>`)}
   ${panel('首页动态与相册',`<div class="form">${toggle('showNotes','公开碎碎念栏目',s.showNotes)}${toggle('showUpdates','最近动态（文章与碎碎念）',s.showUpdates)}
     ${num('updateLimit','动态条数',1,10)}${toggle('showPhotos','随机轮播 Roco World 公开照片',s.showPhotos)}

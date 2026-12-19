@@ -10,7 +10,10 @@ export const live=p=>p.status==='published'||(p.status==='scheduled' && p.publis
 export const defaults={
   commentGap:20,commentTenMinutes:5,commentDay:20,showUpdates:true,showPhotos:true,showNotes:true,guestbook:true,photoInterval:8,updateLimit:4,
   showRecentComments:true,recentCommentPosition:'updates',recentCommentLimit:3,recentCommentSource:'all',
-  showCommentAvatar:true,showCommentReply:true,showCommentSource:true
+  showCommentAvatar:true,showCommentReply:true,showCommentSource:true,
+  showNow:true,nowPlaying:'',nowListening:'',nowBuilding:'',nowWatching:'',nowNext:'',nowUpdated:'',
+  photoOrder:'random',photoThumbs:true,photoAutoplay:true,keepOriginal:false,mobileFeed:'compact',
+  mobileLimit:3,showBackTop:true
 }
 export const initial={
   notes:[],
@@ -77,6 +80,11 @@ export function validate(data,hasImage){
   picture(s.logo);picture(s.banner)
   requireThat(['light','dark','auto'].includes(s.theme)&&['kai','sans','serif'].includes(s.font))
   requireThat(['updates','album'].includes(s.recentCommentPosition),'请选择最近留言位置')
+  requireThat(['random','latest'].includes(s.photoOrder),'请选择相册排序')
+  requireThat(['compact','reading'].includes(s.mobileFeed),'请选择手机文章布局')
+  requireThat(Number.isInteger(s.mobileLimit)&&s.mobileLimit>=1&&s.mobileLimit<=10,'手机文章数量应为 1 到 10 的整数')
+  for(const k of ['nowPlaying','nowListening','nowBuilding','nowWatching','nowNext'])str(s[k],70)
+  requireThat(!s.nowUpdated||/^\d{4}-\d\d-\d\d$/.test(s.nowUpdated))
   requireThat(['all','guestbook','posts'].includes(s.recentCommentSource),'请选择最近留言来源')
   requireThat(Number.isInteger(s.recentCommentLimit)&&s.recentCommentLimit>=1&&s.recentCommentLimit<=10,'最近留言条数应为 1 到 10 的整数')
   for(const c of [s.accent,s.heroColor])requireThat(/^#[\da-f]{6}$/i.test(c))
@@ -113,6 +121,10 @@ export function validate(data,hasImage){
     if(p.autoIntro!==undefined)bool(p.autoIntro)
     if(p.autoIntro||(!p.intro.trim()&&p.autoIntro===undefined)){p.autoIntro=true;p.intro=summary(p.body)}
     if(p.cover)picture(p.cover)
+    if(p.series!==undefined)str(p.series,60)
+    for(const k of ['focusX','focusY'])if(p[k]!==undefined)requireThat(Number.isInteger(p[k])&&p[k]>=0&&p[k]<=100,'封面焦点应在 0 至 100 之间')
+    if(p.coverRatio!==undefined)requireThat(['wide','standard','natural'].includes(p.coverRatio))
+    if(p.locked!==undefined)bool(p.locked)
     requireThat(['draft','published','scheduled','trash'].includes(p.status))
     requireThat(typeof p.publishAt==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(p.publishAt)&&Number.isFinite(Date.parse(p.publishAt+'+08:00')),'请填写有效的发布时间')
     p.date=p.publishAt.slice(0,10)

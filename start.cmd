@@ -10,6 +10,14 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if not exist node_modules\sharp (
+  call npm ci --ignore-scripts
+  if errorlevel 1 exit /b 1
+)
+if not exist admin\editor-bundle.js (
+  call npm run build
+  if errorlevel 1 exit /b 1
+)
 set "HOST=127.0.0.1"
 set "PORT=4317"
 set "DATA_DIR=%~dp0data"

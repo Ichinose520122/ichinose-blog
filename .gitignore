@@ -12,4 +12,5 @@ data-*/
 backups/
 *.zip
 node_modules/
+admin/editor-bundle.js
 /sites/*.caddy

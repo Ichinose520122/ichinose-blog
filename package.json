@@ -1,0 +1,22 @@
+{
+  "name": "ichinose-blog",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "esbuild editor/index.js --bundle --platform=browser --target=es2022 --format=esm --minify --outfile=admin/editor-bundle.js",
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": { "sharp": "0.35.6" },
+  "devDependencies": {
+    "@tiptap/core": "3.35.3",
+    "@tiptap/extension-image": "3.35.3",
+    "@tiptap/extension-list": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/markdown": "3.35.3",
+    "@tiptap/pm": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "diff": "9.0.0",
+    "esbuild": "0.28.2"
+  }
+}

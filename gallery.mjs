@@ -16,10 +16,13 @@ export async function gallery(){
       const res=await fetch(origin+'/api/gallery?page=1&limit=24&view=items',
         {signal:AbortSignal.timeout(5000),redirect:'error'})
       if(!res.ok)throw Error('gallery unavailable')
-      cache=photoList((await res.json()).images)
+      const result=await res.json()
+      if(!Array.isArray(result.images))throw Error('invalid gallery')
+      cache=photoList(result.images)
       expires=Date.now()+300000
     }catch{
-      cache=[];expires=Date.now()+60000
+      // Keep the last successful list during a transient connection failure.
+      expires=Date.now()+60000
     }finally{pending=null}
     return cache
   })()

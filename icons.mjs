@@ -1,4 +1,10 @@
 const paths = {
+  game:'<path d="M8 6h8c3 0 4 2 5 7l1 5c0 2-2 3-4 1l-3-3H9l-3 3c-2 2-4 1-4-1l1-5c1-5 2-7 5-7Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2-2h.1"/>',
+  music:'<path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>',
+  code:'<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>',
+  sprout:'<path d="M12 21v-6C12 8 20 4 22 4c0 8-4 12-10 11ZM12 17C12 9 5 8 2 8c0 7 4 10 10 9Z"/>',
+  plane:'<path d="M2 10 22 2l-8 20-3-9-9-3Zm9 3L22 2"/>',
+  expand:'<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>',
   admin: '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   book: '<path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/>',

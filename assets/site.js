@@ -1,4 +1,8 @@
 const root = document.documentElement
+document.addEventListener('click',event=>{
+  const link=event.target.closest('a[data-project]')
+  if(link)fetch('/api/project-visit',{method:'POST',keepalive:true,headers:{'X-Ringo':'1','Content-Type':'application/json'},body:JSON.stringify({repo:link.dataset.project})}).catch(()=>{})
+})
 const toggle = document.querySelector('#theme')
 const menu = document.querySelector('#menu')
 const navigation = document.querySelector('#navigation')
@@ -162,7 +166,7 @@ if (filters) {
     chooseGroup(button)
   })
 }
-document.querySelector('.reply')?.addEventListener('submit',async event=>{
+document.querySelector('.reply:not(.unlock)')?.addEventListener('submit',async event=>{
   event.preventDefault()
   const f=event.target,output=f.querySelector('output')
   f.querySelector('button').disabled=true
@@ -175,54 +179,156 @@ document.querySelector('.reply')?.addEventListener('submit',async event=>{
   finally{f.querySelector('button').disabled=false}
 })
 
+function enableSwipes(el,move){
+  let start
+  el.addEventListener('touchstart',e=>start=e.touches.length===1?e.touches[0]:null,{passive:true})
+  el.addEventListener('touchend',e=>{
+    if(!start||e.touches.length)return
+    const end=e.changedTouches[0],dx=end.clientX-start.clientX
+    if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(end.clientY-start.clientY)*1.5)move(dx<0?1:-1)
+    start=null
+  },{passive:true})
+}
+function lightbox(items,index){
+  const box=document.createElement('dialog')
+  box.className='photo-viewer'
+  box.setAttribute('aria-label','图片预览')
+  box.innerHTML='<button class="exit" aria-label="关闭预览">×</button><button class="prev" aria-label="上一张">‹</button><img alt=""><button class="next" aria-label="下一张">›</button><div><span></span><a target="_blank" rel="noopener noreferrer">在图库打开 ↗</a></div>'
+  const img=box.querySelector('img'),link=box.querySelector('a')
+  function move(step){
+    index=(index+step+items.length)%items.length
+    const photo=items[index]
+    img.alt=photo.label||'照片'
+    img.onerror=()=>{img.onerror=null;img.src=photo.src}
+    img.src=photo.href?photo.src.replace('?variant=thumbnail','?variant=preview'):photo.src
+    box.querySelector('span').textContent=(items.length>1?(index+1)+' / '+items.length+'　':'')+(photo.label||'')
+    link.hidden=!photo.href
+    if(photo.href)link.href=photo.href
+  }
+  for(const [cls,step] of [['.prev',-1],['.next',1]]){
+    const button=box.querySelector(cls)
+    button.hidden=items.length<2
+    button.onclick=()=>move(step)
+  }
+  box.onkeydown=e=>{
+    if(e.key==='ArrowLeft')move(-1)
+    if(e.key==='ArrowRight')move(1)
+  }
+  enableSwipes(img,move)
+  box.onclick=e=>{if(e.target===box||e.target.closest('.exit'))box.close()}
+  box.onclose=()=>box.remove()
+  document.body.append(box)
+  move(0)
+  box.showModal()
+}
 async function startAlbum(album){
-  let list=[]
+  const stage=album.querySelector('.photo-open'),controls=album.querySelector('.slide-buttons')
+  const [prev,pause,next]=controls.children
+  const link=album.querySelector('.photo-info a'),film=album.querySelector('.filmstrip')
+  let pos=-1,busy=false,paused=album.dataset.auto!=='true'||matchMedia('(prefers-reduced-motion: reduce)').matches
+  stage.onclick=()=>lightbox([{src:stage.querySelector('img').src,label:'小洛克的冒险'}],0)
+  let list
   try{
     const response=await fetch('/api/photos')
-    if(response.ok)list=await response.json()
-  }catch{ /* Keep the local illustration. */ }
+    if(!response.ok)return
+    list=await response.json()
+  }catch{return}
   if(!list.length)return
-  for(let i=list.length-1;i>0;i--){
-    const random=Math.floor(Math.random()*(i+1))
-    ;[list[i],list[random]]=[list[random],list[i]]
+  if(album.dataset.order==='random')for(let n=list.length-1;n>0;n--){
+    const m=Math.floor(Math.random()*(n+1))
+    ;[list[n],list[m]]=[list[m],list[n]]
   }
-  const controls=album.querySelector('.slide-buttons')
-  const [prev,pause,next]=controls.children
-  const link=album.querySelector('a')
-  let pos=-1, busy=false, paused=matchMedia('(prefers-reduced-motion: reduce)').matches
-  const label=()=>pause.textContent=paused?'播放':'暂停'
-  label()
-  async function move(step){
-    if(busy||!list.length)return
+  for(const item of list)if(['未分类','未分组','未命名'].includes(item.label))item.label='小洛克的冒险'
+  const updatePause=()=>{pause.textContent=paused?'播放':'暂停';pause.setAttribute('aria-label',pause.textContent+'轮播')}
+  updatePause()
+  function thumbnails(){
+    if(!film||list.length<2)return
+    const start=Math.floor(pos/4)*4
+    if(film.dataset.start!==String(start)){
+      film.dataset.start=start
+      film.replaceChildren()
+      list.slice(start,start+4).forEach((item,n)=>{
+        const button=document.createElement('button'),thumb=new Image()
+        thumb.alt=''
+        thumb.referrerPolicy='no-referrer'
+        thumb.src=item.src
+        button.setAttribute('aria-label','查看第 '+(start+n+1)+' 张照片')
+        button.onclick=()=>select(start+n)
+        button.append(thumb);film.append(button)
+      })
+      film.hidden=false
+    }
+    Array.from(film.children).forEach((button,n)=>button.setAttribute('aria-pressed',String(n+start===pos)))
+  }
+  async function select(to,step=1){
+    if(busy)return
     busy=true
     try{
-      for(let tries=0;tries<list.length;tries++){
-        pos=(pos+step+list.length)%list.length
-        const item=list[pos],img=new Image()
-        img.referrerPolicy='no-referrer'
-        img.src=item.src
+      for(let i=0;i<list.length;i++){
+        const index=(to+i*step+list.length*2)%list.length,item=list[index],img=new Image()
+        img.referrerPolicy='no-referrer';img.src=item.src;img.alt=item.label
         try{await img.decode()}catch{continue}
-        link.querySelector('img').replaceWith(img)
-        link.href=item.href
-        const caption=['未分类','未分组','未命名'].includes(item.label)?'小洛克的冒险':item.label
-        link.querySelector('span').firstChild.textContent=caption+' '
+        pos=index
+        stage.querySelector('img').replaceWith(img)
+        stage.onclick=()=>lightbox(list,pos)
+        link.href=item.href;link.querySelector('b').textContent=item.label
+        album.querySelector('.photo-info small').textContent=String(pos+1).padStart(2,'0')+' / '+list.length
         controls.hidden=list.length<2
+        thumbnails()
         return
       }
     }finally{busy=false}
   }
+  const move=step=>select(pos+step,step)
   prev.onclick=()=>move(-1)
   next.onclick=()=>move(1)
-  pause.onclick=()=>{paused=!paused;label()}
-  const tick=()=>{
+  pause.onclick=()=>{paused=!paused;updatePause()}
+  enableSwipes(stage,move)
+  await select(0)
+  if(list.length>1&&pos>=0)setInterval(()=>{
     const rect=album.getBoundingClientRect()
-    if(!paused&&!document.hidden&&rect.bottom>0&&rect.top<innerHeight&&!link.matches(':focus'))move(1)
-  }
-  await move(1)
-  if(list.length>1&&!controls.hidden)setInterval(tick,Number(album.dataset.seconds)*1000)
+    if(!paused&&!document.hidden&&!document.querySelector('dialog[open]')&&rect.bottom>0&&rect.top<innerHeight&&!stage.matches(':focus')&&!link.matches(':focus'))move(1)
+  },Number(album.dataset.seconds)*1000)
 }
 const album=document.querySelector('.album')
 if(album)startAlbum(album)
+const expand=document.querySelector('.expand-posts')
+if(expand){
+  expand.hidden=false
+  expand.onclick=()=>{document.querySelector('.feed').classList.add('all-posts');expand.hidden=true}
+}
+const topButton=document.querySelector('.backtop')
+if(topButton){
+  const update=()=>topButton.hidden=scrollY<innerHeight*.65
+  topButton.onclick=()=>scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  addEventListener('scroll',update,{passive:true})
+  update()
+}
+const unlock=document.querySelector('.unlock')
+if(unlock)unlock.onsubmit=async ev=>{
+  ev.preventDefault()
+  const out=unlock.querySelector('output')
+  try{
+    const r=await fetch('/api/unlock',{method:'POST',headers:{'X-Ringo':'1','Content-Type':'application/json'},body:JSON.stringify({slug:unlock.dataset.slug,password:unlock.querySelector('input').value})})
+    if(!r.ok)throw Error((await r.json()).error)
+    location.reload()
+  }catch(err){out.textContent=err.message}
+}
+const share=document.querySelector('.copy-post')
+if(share){
+  share.hidden=false
+  share.onclick=async()=>{
+    try{await navigator.clipboard.writeText(location.origin+location.pathname);share.textContent='已复制文章链接'}
+    catch{share.textContent='请复制浏览器地址栏中的链接'}
+  }
+  const bar=document.createElement('progress')
+  bar.className='read-progress';bar.setAttribute('aria-label','阅读进度');document.body.append(bar)
+  const update=()=>{
+    const body=document.querySelector('.article-body').getBoundingClientRect()
+    bar.value=Math.max(0,Math.min(1,(innerHeight*.8-body.top)/body.height))
+  }
+  addEventListener('scroll',update,{passive:true});update()
+}
 
 const articleBody=document.querySelector('.article-body')
 if(articleBody&&articleBody.textContent.length>1200){
@@ -255,21 +361,12 @@ for(const code of document.querySelectorAll('.article-body pre code')){
   }
   code.parentNode.prepend(button)
 }
-for(const image of document.querySelectorAll('.article-body img,article.prose > .wide,.moment img')){
-  if(image.closest('a'))continue
+const photos=[...document.querySelectorAll('.article-body img,article.prose > .wide,.moment img')].filter(img=>!img.closest('a'))
+for(const image of photos){
   const button=document.createElement('button')
   button.className='zoom'
   button.setAttribute('aria-label','放大查看 '+(image.alt||'图片'))
   image.replaceWith(button)
   button.append(image)
-  button.onclick=()=>{
-    const viewer=document.createElement('dialog')
-    viewer.className='viewer'
-    viewer.setAttribute('aria-label','放大图片，点击关闭')
-    viewer.append(image.cloneNode())
-    viewer.onclick=()=>viewer.close()
-    viewer.onclose=()=>viewer.remove()
-    document.body.append(viewer)
-    viewer.showModal()
-  }
+  button.onclick=()=>lightbox(photos.map(img=>({src:img.src,label:img.alt})),photos.indexOf(image))
 }

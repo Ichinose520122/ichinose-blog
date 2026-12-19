@@ -2,6 +2,8 @@ import { icon } from './icons.mjs'
 import { esc as e, markdown, live, nowCN } from './model.mjs'
 
 const byDate=(a,b)=>b.publishAt.localeCompare(a.publishAt)
+const thumb=url=>e(url.startsWith('/media/')?url+'?variant=thumb':url)
+const focus=p=>'object-position:'+(p.focusX??50)+'% '+(p.focusY??50)+'%'
 
 const publicNotes=data=>data.settings.showNotes?(data.notes||[]).filter(n=>!n.hidden&&n.publishAt<=nowCN()).sort(byDate):[]
 function messages(slug,items){
@@ -66,10 +68,26 @@ function activity(s,notes,posts){
   return `<section class="side-section"><div class="heading"><h2>${icon('clock')}最近动态</h2>${s.showNotes?'<a class="more" href="/notes">碎碎念 →</a>':''}</div>
     <div class="updates">${rows.map(item=>`<a href="${item.url}"><small>${item.kind}${s.showDate?' · '+item.publishAt.slice(5,10).replace('-','月')+'日':''}</small><span>${e(item.text.slice(0,110))}</span></a>`).join('')}</div></section>`
 }
+function nowPanel(s,full=false){
+  const items=[['nowPlaying','game','在玩'],['nowListening','music','在听'],['nowBuilding','code','在做'],['nowWatching','play','在看'],['nowNext','sprout','计划']]
+    .filter(([key])=>s[key]?.trim())
+  if(!s.showNow||!items.length)return ''
+  return `<section class="now-panel ${full?'now-full':'wrap'}" aria-label="林檎的近况">
+    <div class="now-title"><b><i></i>最近在做什么</b>${s.nowUpdated?`<small>更新于 ${e(s.nowUpdated.slice(5).replace('-','/'))}</small>`:''}</div>
+    <div class="now-items">${items.map(([key,ico,label])=>`<div>${icon(ico)}<span><small>${label}</small><b>${e(s[key])}</b></span></div>`).join('')}</div>
+    ${full?'':`<a href="/about.html#now" aria-label="查看全部近况" title="查看全部近况">${icon('arrow')}</a>`}</section>`
+}
 function slideshow(s){
-  return `<section class="side-section album" data-seconds="${s.photoInterval}"><div class="heading"><h2>${icon('photo')}冒险相册</h2>
-    <div class="slide-buttons" hidden><button aria-label="上一张">‹</button><button class="pause">暂停</button><button aria-label="下一张">›</button></div></div>
-    <a href="https://roco.nekopara.cc/" target="_blank" rel="noopener noreferrer"><img src="/assets/gallery.webp" alt="" loading="lazy"><span>小洛克的冒险 ${icon('out')}</span></a></section>`
+  return `<section class="side-section album" data-seconds="${s.photoInterval}" data-order="${s.photoOrder}" data-auto="${s.photoAutoplay}">
+    <div class="heading"><h2>${icon('photo')}冒险相册</h2>
+      <a class="more" href="https://roco.nekopara.cc/" target="_blank" rel="noopener noreferrer">全部照片 ${icon('out')}</a></div>
+    <div class="photo-card">
+      <div class="photo-stage"><button class="photo-open" aria-label="放大查看照片"><img src="/assets/gallery.webp" alt="小洛克的冒险" loading="lazy">${icon('expand')}</button>
+        <div class="slide-buttons" hidden><button aria-label="上一张">‹</button><button class="pause">暂停</button><button aria-label="下一张">›</button></div>
+      </div>
+      ${s.photoThumbs?'<div class="filmstrip" hidden></div>':''}
+      <div class="photo-info"><a href="https://roco.nekopara.cc/" target="_blank" rel="noopener noreferrer"><b>小洛克的冒险</b> ${icon('out')}</a><small></small></div>
+    </div></section>`
 }
 export function searchSite(data,query){
   if(!data.settings.showSearch)return []
@@ -112,8 +130,8 @@ function homeFeed(posts,s,params,meta){
   const tabs=categories.length>1 && s.showCategories!==false
     ? `<nav class="categories" aria-label="文章分类">${['',...categories].map(item=>
         `<a href="${homeURL(item)}" ${category===item?'aria-current="true"':''}>${e(item||'全部')}</a>`).join('')}</nav>`:''
-  const cards=visible.map((p,index)=>`<article><a class="post" href="/${p.slug}.html">
-    ${p.cover?`<div class="cover"><img src="${e(p.cover)}" alt="" decoding="async" ${index>0?'loading="lazy"':''}></div>`:''}
+  const cards=visible.map((p,index)=>`<article${!selected&&page===1&&index>=s.mobileLimit?' class="extra-post"':''}><a class="post" href="/${p.slug}.html">
+    ${p.cover?`<div class="cover"><img src="${thumb(p.cover)}" style="${focus(p)}" alt="" decoding="async" ${index>0?'loading="lazy"':''}></div>`:''}
     <div class="summary">${meta(p)}<h3>${e(p.title)}</h3>${p.intro?`<p>${e(p.intro)}</p>`:''}</div>
   </a></article>`).join('')
   const pager=pages>1?`<div class="pager">
@@ -121,9 +139,10 @@ function homeFeed(posts,s,params,meta){
     <span>${page} / ${pages}</span>
     ${page<pages?`<a rel="next" href="${homeURL(category,page+1)}">下一页${icon('arrow')}</a>`:'<span></span>'}
   </div>`:''
-  return `<section class="feed" id="articles">
+  return `<section class="feed" id="articles" data-mobile="${s.mobileFeed}">
     <div class="heading"><h2>${icon('feather')}${e(s.postTitle)}</h2>${tabs}</div>
-    ${cards||'<p class="empty">暂时还没有文章。</p>'}${pager}
+    ${cards||'<p class="empty">暂时还没有文章。</p>'}
+    ${!selected&&page===1&&visible.length>s.mobileLimit?`<button class="expand-posts" hidden>再看 ${visible.length-s.mobileLimit} 篇文章 ↓</button>`:''}${pager}
     ${posts.length?`<a href="/archive.html" class="archive-link">浏览全部 ${posts.length} 篇文章 ${icon('arrow')}</a>`:''}
   </section>`
 }
@@ -136,8 +155,9 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
   const nav=s.nav.filter(item=>item.url!=='/guestbook')
   const github='https://github.com/'+encodeURIComponent(s.github)
   const ext='target="_blank" rel="noopener noreferrer"'
+  const projectAttrs=p=>ext+(s.stats?' data-project="'+e(p.repo)+'"':'')
   const more=(page,label)=>`<a class="more" href="/${page}.html">${e(label)}${icon('arrow')}</a>`
-  const row=p=>`<a class="project" href="${e(p.url||p.source)}" ${ext}><span class="tile ${p.color}">${icon(p.icon)}</span><span><strong>${e(p.name)}</strong><small>${e(p.summary)}</small></span>${icon('out')}</a>`
+  const row=p=>`<a class="project" href="${e(p.url||p.source)}" ${projectAttrs(p)}><span class="tile ${p.color}">${icon(p.icon)}</span><span><strong>${e(p.name)}</strong><small>${e(p.summary)}</small></span>${icon('out')}</a>`
   const meta=p=>`<div class="meta">${p.pinned?`<span class="tag pinned">${icon('pin')}置顶</span>`:''}<span class="tag ${p.category==='游戏随笔'?'mint':''}">${e(p.category)}</span>${s.showDate?`<time datetime="${p.date}">${icon('calendar')}${p.date.replaceAll('-','.')}</time>`:''}${s.showTime?`<span class="reading">${icon('clock')}${Math.max(1,Math.ceil(p.body.length/350))} 分钟</span>`:''}</div>`
   let title,main,description=s.tagline,cover=s.banner
   const home=path==='/'||path==='/index.html'
@@ -145,11 +165,11 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     title=s.name
     const featured=projects.filter(p=>p.featured).slice(0,s.featured)
     const side=s.showProjects&&featured.length
-    const updates=activity(s,notes,params.has('category')||params.has('page')?[]:posts)
+    const updates=activity(s,notes,notes.length?posts.slice(s.limit):params.has('category')||params.has('page')?[]:posts)
     const comments=commentListing(s,posts,getComments)
     const belowAlbum=s.recentCommentPosition==='album'&&s.showPhotos
     const labels={fiora:'去聊天','roco-world':'翻相册','fiora-watch':'看电影','ip-query':'查 IP'}
-    const quick=side&&s.showShortcuts&&featured.some(p=>p.url)?`<nav class="quick-projects wrap" aria-label="常用项目">${featured.slice(0,4).map(p=>`<a href="${e(p.url||p.source)}" ${ext}><span class="tile ${p.color}">${icon(p.icon)}</span><span>${e(p.shortLabel||p.url&&Object.hasOwn(labels,p.repo)&&labels[p.repo]||p.name)}</span></a>`).join('')}</nav>`:''
+    const quick=side&&s.showShortcuts&&featured.some(p=>p.url)?`<nav class="quick-projects wrap" aria-label="常用项目">${featured.slice(0,4).map(p=>`<a href="${e(p.url||p.source)}" ${projectAttrs(p)}><span class="tile ${p.color}">${icon(p.icon)}</span><span>${e(p.shortLabel||p.url&&Object.hasOwn(labels,p.repo)&&labels[p.repo]||p.name)}</span></a>`).join('')}</nav>`:''
     const album=s.showPhotos?slideshow(s):''
     const shortcuts=s.showShortcuts!==false?`<div class="shortcuts">
       ${posts.length?`<a href="#articles">${icon('book')}浏览文章</a>`:''}
@@ -168,9 +188,13 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
       </svg></section>`:`<h1 class="sr-only">${e(s.name)}</h1>`}
     ${s.announcement?`<div class="wrap notice">${e(s.announcement)}</div>`:''}
     ${quick}
+      ${nowPanel(s)}
     <div class="wrap columns ${side||album?'':'solo'}">${homeFeed(posts,s,params,meta)}
       ${side||album?`<aside class="sidebar">${side?`<div class="heading"><h2>${icon('boxes')}${e(s.projectTitle)}</h2>${more('projects','全部项目')}</div><div class="featured">${featured.map(row).join('')}</div>`:''}${album}${belowAlbum?comments:''}</aside>`:''}
       ${updates}${belowAlbum?'':comments}</div>`
+  }else if(data.lockedSlug){
+    title='密码文章'
+    main=`<div class="wrap inner narrow"><h1>这篇文章需要密码</h1><form class="reply unlock" data-slug="${e(data.lockedSlug)}"><input aria-label="文章密码" autocomplete="off" type="password" placeholder="输入作者分享的阅读密码" required maxlength="200"><button>阅读文章</button><output role="status"></output></form></div>`
   }else if(path==='/comments'&&s.showRecentComments){
     title='全部留言'
     const page=Number(params.get('page')||1)
@@ -185,21 +209,21 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
         const related=projects.find(p=>p.repo===n.repo)
         return `<article class="moment" id="n-${n.id}"><time>${n.publishAt.replace('T',' ')}</time>
           <p>${e(n.body)}</p>${n.image?`<img src="${e(n.image)}" alt="动态配图" loading="lazy">`:''}
-          ${related?`<a href="${e(related.url||related.source)}" ${ext}>${e(related.name)} ${icon('out')}</a>`:''}</article>`
+          ${related?`<a href="${e(related.url||related.source)}" ${projectAttrs(related)}>${e(related.name)} ${icon('out')}</a>`:''}</article>`
       }).join('')||'<p>还没有碎碎念。</p>'}</div>`
   }else if(path==='/guestbook'&&s.guestbook){
     title='留言板'
-    main=`<div class="wrap inner narrow"><h1>留言板</h1><p>路过苹果园，留一句想说的话吧。</p>${messages('@guestbook',getComments('@guestbook'))}</div>`
+    main=`<div class="wrap inner narrow"><h1>留言板</h1><p>路过苹果园，留一句想说的话吧。</p>${s.showRecentComments?'<a class="more" href="/comments">浏览全部公开留言与文章评论 →</a>':''}${messages('@guestbook',getComments('@guestbook'))}</div>`
   }else if(path==='/projects.html'){
     title='全部项目'
     main=`<div class="wrap inner"><h1>全部项目</h1><div class="filters" hidden>${['全部',...new Set(projects.map(p=>p.group))].map((g,i)=>`<button data-group="${i?e(g):''}" aria-pressed="${!i}">${e(g)}</button>`).join('')}</div>
     <div class="grid">${projects.map(p=>{
       const related=posts.find(x=>x.repo===p.repo)
-      return `<section data-category="${e(p.group)}">${row(p)}<p>${e(p.description)}</p><div class="bottom">${p.url?`<a class="visit" href="${e(p.url)}" ${ext}>访问网站 ${icon('out')}</a>`:''}${p.source?`<a href="${e(p.source)}" ${ext}>${icon('github')}源码</a>`:''}${related?more(related.slug,'相关文章'):''}</div></section>`
+      return `<section data-category="${e(p.group)}">${row(p)}<p>${e(p.description)}</p><div class="bottom">${p.url?`<a class="visit" href="${e(p.url)}" ${projectAttrs(p)}>访问网站 ${icon('out')}</a>`:''}${p.source?`<a href="${e(p.source)}" ${ext}>${icon('github')}源码</a>`:''}${related?more(related.slug,'相关文章'):''}</div></section>`
     }).join('')}</div></div>`
   }else if(path==='/about.html'){
     title='关于'
-    main=`<div class="wrap inner narrow prose"><h1>你好，我是${e(s.name)}。</h1><img class="wide" src="${e(s.banner)}" alt="">${markdown(s.about).replaceAll('{{site}}',()=>e(s.site))}
+    main=`<div class="wrap inner narrow prose"><h1>你好，我是${e(s.name)}。</h1><img class="wide" src="${e(s.banner)}" alt=""><div id="now">${nowPanel(s,true)}</div>${markdown(s.about).replaceAll('{{site}}',()=>e(s.site))}
     ${s.friends.length?`<h2>友情链接</h2><p>${s.friends.map(l=>`<a href="${e(l.url)}" ${ext}>${e(l.name)}</a>`).join('　')}</p>`:''}</div>`
   }else if(path==='/archive.html'){
     title='文章归档'
@@ -215,8 +239,11 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     const index=posts.indexOf(p)
     const adjacent=(post,label)=>post?`<a href="/${post.slug}.html"><small>${label}</small>${e(post.title)}</a>`:'<span></span>'
     const related=posts.filter((item,i)=>Math.abs(i-index)>1&&(item.category===p.category||p.repo&&item.repo===p.repo)).slice(0,3)
-    main=`<article class="wrap inner narrow prose">${meta(p)}<h1>${e(p.title)}</h1>${p.cover?`<img class="wide" src="${e(p.cover)}" alt="">`:''}
+    const series=p.series?posts.filter(other=>other.series===p.series).reverse():[]
+    main=`<article class="wrap inner narrow prose">${meta(p)}<h1>${e(p.title)}</h1>${p.cover?`<img class="wide ratio-${e(p.coverRatio||'wide')}" style="${focus(p)}" src="${e(p.cover)}" alt="">`:''}
       <div class="article-body">${markdown(p.body)}</div>
+      ${series.length?`<section class="series"><h2>系列 · ${e(p.series)}</h2>${series.map((post,n)=>`<a href="/${post.slug}.html" ${post===p?'aria-current="page"':''}>${n+1}. ${e(post.title)}</a>`).join('')}</section>`:''}
+      <button class="copy-post" hidden>${icon('out')} 复制文章链接</button>
       <div class="topics">${p.tags.split(/[,，]/).map(t=>t.trim()).filter(Boolean).map(t=>`<a href="/archive.html?group=${encodeURIComponent(t)}">#${e(t)}</a>`).join('')}</div>
       ${project?row(project):''}
       ${posts.length>1?`<nav class="neighbors">${adjacent(posts[index-1],'上一篇')}${adjacent(posts[index+1],'下一篇')}</nav>`:''}
@@ -241,5 +268,6 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     ${nav.length?`<button id="menu" aria-controls="navigation" aria-label="导航菜单" aria-expanded="false">${icon('menu')}${icon('close')}</button>`:''}</div></div></header>
     <main id="main">${main}</main><footer><div class="wrap"><span>${e(s.footer||'© '+new Date().getFullYear()+' '+s.name)}</span>${s.showNotes?'<a href="/notes">碎碎念</a>':''}${s.guestbook?'<a href="/guestbook">留言板</a>':''}${s.showGithub?`<a href="${github}" ${ext}>GitHub ${icon('out')}</a>`:''}</div></footer>
     <dialog aria-label="搜索"><form method="dialog">${icon('search')}<input autofocus type="search" aria-label="搜索文章和项目" maxlength="120" placeholder="搜索文章和项目…"><button aria-label="关闭">${icon('close')}</button></form><div id="matches" aria-live="polite"></div></dialog>
+    ${s.showBackTop?`<button class="backtop" aria-label="返回顶部" title="返回顶部" hidden>${icon('plane')}</button>`:''}
     </body></html>`
 }

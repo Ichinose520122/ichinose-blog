@@ -1,7 +1,17 @@
+FROM node:24-bookworm-slim AS editor
+WORKDIR /build
+COPY package*.json ./
+RUN npm ci --ignore-scripts --no-audit
+COPY editor/ ./editor/
+RUN npm run build
+
 FROM node:24-bookworm-slim
 WORKDIR /app
+COPY package*.json ./
+RUN npm ci --ignore-scripts --omit=dev --no-audit && npm cache clean --force
 COPY *.mjs ./
 COPY admin/ ./admin/
+COPY --from=editor /build/admin/editor-bundle.js ./admin/
 COPY assets/ ./assets/
 COPY vendor/ ./vendor/
 RUN mkdir -p /app/data && chown node:node /app/data

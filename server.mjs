@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 import {randomBytes,randomUUID,timingSafeEqual,scrypt} from 'node:crypto'
 import {promisify} from 'node:util'
 import {gallery} from './gallery.mjs'
+import {mediaStore} from './media.mjs'
 import {esc,initial,upgrade,summary,validate,requireThat as check,markdown,live,nowCN} from './model.mjs'
 import {render,searchSite} from './render.mjs'
 import {commentGuard} from './comment-guard.mjs'
@@ -22,11 +23,14 @@ const file=path.join(home,'blog.sqlite')
 const db=new DatabaseSync(file)
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
   CREATE TABLE IF NOT EXISTS site (id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);
+  CREATE TABLE IF NOT EXISTS article_keys(slug TEXT PRIMARY KEY,salt TEXT,hash TEXT);
   CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt TEXT, hash TEXT);
   CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY,name TEXT,type TEXT,bytes BLOB);
   CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,slug TEXT,author TEXT,body TEXT,created TEXT,approved INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS public_comments ON comments(slug,approved,id DESC);
   CREATE TABLE IF NOT EXISTS views(day TEXT PRIMARY KEY,n INTEGER);
+  CREATE TABLE IF NOT EXISTS article_views(slug TEXT PRIMARY KEY,n INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS project_visits(repo TEXT PRIMARY KEY,n INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS aliases(old TEXT PRIMARY KEY,slug TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS revisions(id INTEGER PRIMARY KEY,slug TEXT,created TEXT,kind TEXT,body TEXT);
   CREATE INDEX IF NOT EXISTS by_article ON revisions(slug,id);
@@ -53,6 +57,8 @@ function read(){
   }
   return cached
 }
+const media=mediaStore(db,read,origin)
+const cleanups=new Map(),grants=new Map()
 const user=()=>get('SELECT * FROM owner')
 const digest=async(pass,salt)=>await promisify(scrypt)(pass,salt,64,{N:32768,maxmem:64*1024**2})
 const sessions=new Map(), rates=new Map()
@@ -89,6 +95,7 @@ function maintain(){
   commentsGuard.sweep()
   for(const [k,v] of sessions)if(v<Date.now())sessions.delete(k)
   for(const [k,v] of rates)if(v.until<Date.now())rates.delete(k)
+  for(const map of [grants,cleanups])for(const [key,val] of map)if(val.until<Date.now())map.delete(key)
   if(user()&&read().data.settings.backup&&backups()[0]!=='backup-'+nowCN().slice(0,10)+'.sqlite')snapshot().catch(console.error)
 }
 setInterval(maintain,60000).unref()
@@ -106,24 +113,26 @@ function parse(buf){try{const v=JSON.parse(buf);check(v&&typeof v==='object');re
 function info(){
   const state=read()
   const comments=all('SELECT c.*,r.body AS reply FROM comments c LEFT JOIN replies r USING(id) ORDER BY c.id DESC')
-  return {...state,now:nowCN(),media:all('SELECT id,name,length(bytes) AS size FROM media ORDER BY rowid DESC'),
+  return {...state,now:nowCN(),media:media.list(),
     comments,commentBlocks:commentsGuard.blocks(comments),buffers:all('SELECT * FROM buffers ORDER BY updated DESC').map(x=>({...x,body:JSON.parse(x.body)})),
     stats:{views:get('SELECT sum(n) AS n FROM views').n||0,today:get('SELECT n FROM views WHERE day=?',nowCN().slice(0,10))?.n||0,
+      daily:all('SELECT day,n FROM views WHERE day>=? ORDER BY day',new Date(Date.now()+28800000-30*86400000).toISOString().slice(0,10)),
+      articles:all('SELECT slug,n FROM article_views ORDER BY n DESC'),
+      projects:all('SELECT repo,n FROM project_visits ORDER BY n DESC'),
       version:process.version,bytes:statSync(file).size+(readdirSync(home).includes('blog.sqlite-wal')?statSync(file+'-wal').size:0),backups:backups()}}
 }
 const types={'.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.webp':'image/webp','.html':'text/html; charset=utf-8'}
-function format(b){
-  if(b.subarray(0,8).toString('hex')==='89504e470d0a1a0a')return 'image/png'
-  if(b.subarray(0,3).toString('hex')==='ffd8ff')return 'image/jpeg'
-  if(b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')return 'image/webp'
-  if(['GIF87a','GIF89a'].includes(b.toString('ascii',0,6)))return 'image/gif'
-  check(false,'仅支持 PNG、JPEG、WebP 和 GIF 图片')
-}
 async function handle(req,res){
   const url=new URL(req.url,origin), route=url.pathname
   const write=req.method==='POST'
   const sid=req.headers.cookie?.match(/(?:^|;\s*)ringo=([a-f0-9]{64})(?:;|$)/)?.[1]
   const logged=()=>sessions.get(sid)>Date.now()
+  const reader=req.headers.cookie?.match(/(?:^|;\s*)reader=([a-f0-9]{64})(?:;|$)/)?.[1]
+  const canOpen=slug=>{
+    const grant=grants.get(reader)
+    return logged()||Boolean(grant&&grant.until>Date.now()&&grant.slug===slug&&grant.salt===get('SELECT salt FROM article_keys WHERE slug=?',slug)?.salt)
+  }
+  const openPosts=()=>read().data.posts.filter(p=>!p.locked)
   const ip=clientAddress(req,!local&&process.env.TRUST_PROXY==='1')
   const reply=(data,type='application/json; charset=utf-8',status=200)=>{
     res.writeHead(status,{'Content-Type':type})
@@ -147,9 +156,31 @@ async function handle(req,res){
   if(route==='/api/search'&&!write){
     const {data}=read()
     check(data.settings.showSearch,'搜索未开启',404)
-    return reply(searchSite(data,url.searchParams.get('q')||''))
+    return reply(searchSite({...data,posts:openPosts()},url.searchParams.get('q')||''))
   }
   if(route.startsWith('/api/')){
+    if(route==='/api/project-visit'&&write){
+      const {data}=read()
+      if(!data.settings.stats||logged())return ok()
+      throttle('visits'+ip,40)
+      const {repo}=parse(await body(req,1024))
+      check(data.projects.some(p=>!p.hidden&&p.repo===repo),'项目不存在',404)
+      run('INSERT INTO project_visits VALUES(?,1) ON CONFLICT(repo) DO UPDATE SET n=n+1',repo)
+      return ok()
+    }
+    if(route==='/api/unlock'&&write){
+      throttle('reader'+ip,6)
+      const {slug,password:pass}=parse(await body(req,2048))
+      check(typeof slug==='string'&&typeof pass==='string'&&pass.length<=200)
+      const key=get('SELECT * FROM article_keys WHERE slug=?',slug)
+      check(key&&read().data.posts.some(p=>p.slug===slug&&p.locked&&live(p))&&
+        timingSafeEqual(Buffer.from(key.hash,'hex'),await digest(pass,key.salt)),'文章密码不正确',403)
+      const token=randomBytes(32).toString('hex')
+      grants.delete(reader)
+      grants.set(token,{slug,salt:key.salt,until:Date.now()+3600000})
+      res.setHeader('Set-Cookie','reader='+token+'; Path=/; Max-Age=3600; HttpOnly; SameSite=Strict'+(secure?'; Secure':''))
+      return ok()
+    }
     if(route==='/api/login'&&write){
       throttle('login'+ip,12)
       const input=parse(await body(req,2048))
@@ -157,7 +188,7 @@ async function handle(req,res){
         if(input.setup){check(local&&!user(),'已完成初始化',409);await change(input.password,true)}
         else await verify(input.password)
       })
-      if(sid)sessions.delete(sid)
+      if(sid){sessions.delete(sid);cleanups.delete(sid)}
       const token=randomBytes(32).toString('hex')
       sessions.set(token,Date.now()+43200000);cookie(token,43200);return ok()
     }
@@ -166,7 +197,7 @@ async function handle(req,res){
       const {slug,author,body:text,website}=parse(await body(req,8192))
       check(!website,'留言表单无效')
       const {data}=read()
-      check(slug==='@guestbook'?data.settings.guestbook:data.settings.comments&&data.posts.some(p=>p.slug===slug&&live(p)&&p.allowComments),'留言未开放',403)
+      check(slug==='@guestbook'?data.settings.guestbook:data.settings.comments&&data.posts.some(p=>p.slug===slug&&live(p)&&p.allowComments&&(!p.locked||canOpen(slug))),'留言未开放',403)
       check(typeof author==='string'&&author.trim()&&author.length<=40&&typeof text==='string'&&text.trim()&&text.length<=1000,'请检查昵称和留言内容')
       commentsGuard.submit({address:ip,slug,author,text,settings:data.settings})
       return ok()
@@ -192,17 +223,28 @@ async function handle(req,res){
     const buf=await body(req,route==='/api/upload'?12*1024*1024:8*1024*1024)
     check(logged(),'请重新登录',401)
     if(route==='/api/upload'){
-      const id=randomUUID(),name=(url.searchParams.get('name')||'图片').slice(0,160)
-      run('INSERT INTO media VALUES(?,?,?,?)',id,name,format(buf),buf)
-      return reply({id,name,size:buf.length})
+      const name=(url.searchParams.get('name')||'图片').slice(0,160)
+      const keep=url.searchParams.has('keep')?url.searchParams.get('keep')==='1':read().data.settings.keepOriginal
+      return reply(await media.upload(buf,name,keep,logged))
     }
     const input=parse(buf)
     switch(route){
-      case '/api/logout':sessions.delete(sid);cookie('',0);return ok()
+      case '/api/logout':sessions.delete(sid);cleanups.delete(sid);cookie('',0);return ok()
       case '/api/password':
         await guard.verify(ip,async()=>{check(logged(),'请重新登录',401);await verify(input.current);await change(input.password)})
         cookie('',0);return ok()
       case '/api/preview':check(typeof input.body==='string'&&input.body.length<=300000);return reply({html:markdown(input.body),intro:summary(input.body)})
+      case '/api/page-preview':{
+        const draft=structuredClone(read().data)
+        const p={...input.article,status:'published',locked:false}
+        p.title=p.title?.trim()||'未命名文章'
+        p.publishAt=p.publishAt||nowCN()
+        const index=draft.posts.findIndex(o=>o.slug===input.id)
+        if(index<0)draft.posts.unshift(p)
+        else draft.posts[index]=p
+        validate(draft,id=>get('SELECT id FROM media WHERE id=?',id))
+        return reply({html:render('/'+p.slug+'.html',draft,()=>[],new URLSearchParams(),origin)})
+      }
       case '/api/checkpoint':{
         check(typeof input.id==='string'&&/^[a-z0-9-]{1,100}$/.test(input.id))
         check(input.post&&typeof input.post.title==='string'&&typeof input.post.body==='string'&&buf.length<1500000)
@@ -242,16 +284,33 @@ async function handle(req,res){
         }
         return ok()
       }
+      case '/api/cleanup-preview':{
+        const rows=media.list().filter(m=>!m.refs.length&&(!input.id||input.id===m.id))
+        check(!input.id||rows.length,'图片仍被使用或已删除',409)
+        const token=randomUUID()
+        cleanups.set(sid,{token,ids:new Set(rows.map(m=>m.id)),until:Date.now()+300000})
+        return reply({rows,token})
+      }
       case '/api/remove-image':{
-        check(typeof input.id==='string'&&/^[a-f0-9-]{36}$/.test(input.id))
-        const ref='/media/'+input.id
-        check(!get('SELECT id FROM site WHERE instr(body,?)',ref)&&!get('SELECT id FROM buffers WHERE instr(body,?)',ref)&&!get('SELECT id FROM revisions WHERE instr(body,?)',ref),'这张图仍在使用或由历史版本保留')
-        run('DELETE FROM media WHERE id=?',input.id);return ok()
+        const plan=cleanups.get(sid)
+        check(plan&&plan.token===input.token&&plan.until>Date.now()&&Array.isArray(input.ids)&&input.ids.length&&input.ids.every(id=>plan.ids.has(id)),'请重新预览待删除的图片',409)
+        cleanups.delete(sid)
+        media.remove(input.ids)
+        return ok()
       }
       case '/api/save':{
         const previous=read()
         check(previous.rev===input.rev,'另一窗口已更新内容。请复制当前修改，再刷新页面',409)
         validate(input.data,id=>get('SELECT id FROM media WHERE id=?',id))
+        const secret=input.access
+        let newKey
+        if(secret){
+          check(typeof secret.slug==='string'&&input.data.posts.some(p=>p.slug===secret.slug&&p.locked),'请确认密码文章地址')
+          check(typeof secret.pass==='string'&&secret.pass.length>=8&&secret.pass.length<=200,'文章密码长度应为 8 到 200 个字符')
+          const salt=randomBytes(24).toString('hex')
+          newKey={salt,hash:(await digest(secret.pass,salt)).toString('hex')}
+          check(logged()&&previous.rev===read().rev,'会话或内容已变化，请刷新',409)
+        }
         if(input.buffer)check(bufferVersion(input.buffer)===(input.version??null),'暂存已变化，请先保存暂存并处理版本冲突',409)
         const rename=input.rename
         const changed=rename&&previous.data.posts.some(p=>p.slug===rename.old)&&rename.old!==rename.next
@@ -270,18 +329,27 @@ async function handle(req,res){
             const slug=changed&&rename.old===p.slug?rename.next:p.slug
             const next=input.data.posts.find(a=>a.slug===slug)
             if(!next){
+              run('DELETE FROM article_views WHERE slug=?',p.slug)
+              run('DELETE FROM article_keys WHERE slug=?',p.slug)
               run('DELETE FROM comments WHERE slug=?',p.slug)
               run('DELETE FROM aliases WHERE slug=?',p.slug)
               run('DELETE FROM revisions WHERE slug=?',p.slug)
               continue
             }
             if(slug!==p.slug){
+              run('UPDATE article_views SET slug=? WHERE slug=?',slug,p.slug)
+              run('UPDATE article_keys SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE comments SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE revisions SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE aliases SET slug=? WHERE slug=?',slug,p.slug)
               run('INSERT INTO aliases VALUES(?,?)',p.slug,slug)
             }
             if(JSON.stringify(next)!==JSON.stringify(p))remember(slug,p,'修改前')
+          }
+          if(newKey)run('INSERT OR REPLACE INTO article_keys VALUES(?,?,?)',secret.slug,newKey.salt,newKey.hash)
+          for(const post of input.data.posts){
+            if(!post.locked)run('DELETE FROM article_keys WHERE slug=?',post.slug)
+            else check(get('SELECT slug FROM article_keys WHERE slug=?',post.slug),'请设置文章密码')
           }
           if(input.buffer&&rename&&input.buffer!==rename.next)
             run('UPDATE revisions SET slug=? WHERE slug=?',rename.next,input.buffer)
@@ -302,9 +370,11 @@ async function handle(req,res){
     return reply(content,types[path.extname(asset)])
   }
   if(route.startsWith('/media/')){
-    const image=get('SELECT type,bytes FROM media WHERE id=?',route.slice(7))
-    check(image,'图片不存在',404)
-    res.setHeader('Cache-Control','public,max-age=3600')
+    const variant=url.searchParams.get('variant')
+    const image=await media.serve(route.slice(7),variant,logged,canOpen)
+    res.setHeader('Cache-Control','private,no-store')
+    res.setHeader('Vary','Cookie')
+    if(variant==='original')res.setHeader('Content-Disposition','attachment; filename="original.'+image.type.split('/')[1]+'"')
     return reply(image.bytes,image.type)
   }
   const {data}=read()
@@ -315,14 +385,21 @@ async function handle(req,res){
       return res.end()
     }
   }
-  const html=render(route,data,(sources,limit=-1,offset=0)=>all(
+  const protectedPost=data.posts.find(p=>p.locked&&live(p)&&route==='/'+p.slug+'.html')
+  const posts=openPosts()
+  if(protectedPost&&canOpen(protectedPost.slug))posts.push(protectedPost)
+  const html=render(route,{...data,posts,lockedSlug:protectedPost&&!posts.includes(protectedPost)?protectedPost.slug:''},(sources,limit=-1,offset=0)=>all(
     `SELECT c.id,c.slug,c.author,c.body,c.created,r.body AS reply,r.created AS replied
      FROM comments c LEFT JOIN replies r USING(id)
      WHERE c.approved=1 AND c.slug IN (SELECT value FROM json_each(?))
      ORDER BY c.id DESC LIMIT ? OFFSET ?`,
     JSON.stringify(Array.isArray(sources)?sources:[sources]),limit,offset),url.searchParams,origin)
   if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
-  if(req.method==='GET'&&data.settings.stats&&!logged())run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
+  if(req.method==='GET'&&data.settings.stats&&!logged()){
+    run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
+    const post=posts.find(p=>live(p)&&route==='/'+p.slug+'.html')
+    if(post)run('INSERT INTO article_views VALUES(?,1) ON CONFLICT(slug) DO UPDATE SET n=n+1',post.slug)
+  }
   return reply(html,types['.html'])
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{

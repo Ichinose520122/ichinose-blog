@@ -30,6 +30,8 @@ jobs:
         env:
           DOMAIN: blog.example.com
         run: |
+          npm ci --ignore-scripts
+          npm run build
           node --check admin/app.js
           node --check assets/site.js
           node --test

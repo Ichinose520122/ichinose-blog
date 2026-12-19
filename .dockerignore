@@ -1,4 +1,6 @@
 data
+node_modules
+admin/editor-bundle.js
 data-*
 *.sqlite*
 *.env

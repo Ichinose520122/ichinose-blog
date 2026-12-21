@@ -1,3 +1,4 @@
+import {listed} from './publication.mjs'
 import { icon } from './icons.mjs'
 import { esc as e, markdown, live, nowCN } from './model.mjs'
 
@@ -111,6 +112,24 @@ export function searchSite(data,query){
   return hits.sort((a,b)=>a.rank-b.rank).slice(0,30)
 }
 
+function timeline(posts){
+  const years=new Map()
+  for(const post of posts){
+    const [year,month]=post.date.split('-')
+    if(!years.has(year))years.set(year,new Map())
+    const months=years.get(year)
+    if(!months.has(month))months.set(month,[])
+    months.get(month).push(post)
+  }
+  return [...years].map(([year,months])=>`<section class="archive-year">
+    <h2>${year} 年</h2>
+    ${[...months].map(([month,items])=>`<section class="archive-month">
+      <h3>${Number(month)} 月</h3>
+      ${items.map(p=>`<a class="entry" data-topics="${e(JSON.stringify([p.category,...p.tags.split(/[,，]/).map(t=>t.trim())]))}" href="/${p.slug}.html"><time datetime="${p.date}">${p.date.slice(5).replace('-',' · ')}</time><strong>${e(p.title)}</strong>${icon('arrow')}</a>`).join('')}
+    </section>`).join('')}
+  </section>`).join('')||'暂无文章'
+}
+
 function homeURL(category,page=1){
   const params=new URLSearchParams()
   if(category)params.set('category',category)
@@ -159,13 +178,13 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
   const more=(page,label)=>`<a class="more" href="/${page}.html">${e(label)}${icon('arrow')}</a>`
   const row=p=>`<a class="project" href="${e(p.url||p.source)}" ${projectAttrs(p)}><span class="tile ${p.color}">${icon(p.icon)}</span><span><strong>${e(p.name)}</strong><small>${e(p.summary)}</small></span>${icon('out')}</a>`
   const meta=p=>`<div class="meta">${p.pinned?`<span class="tag pinned">${icon('pin')}置顶</span>`:''}<span class="tag ${p.category==='游戏随笔'?'mint':''}">${e(p.category)}</span>${s.showDate?`<time datetime="${p.date}">${icon('calendar')}${p.date.replaceAll('-','.')}</time>`:''}${s.showTime?`<span class="reading">${icon('clock')}${Math.max(1,Math.ceil(p.body.length/350))} 分钟</span>`:''}</div>`
-  let title,main,description=s.tagline,cover=s.banner
+  let title,main,description=s.tagline,cover=s.banner,article
   const home=path==='/'||path==='/index.html'
   if(home){
     title=s.name
     const featured=projects.filter(p=>p.featured).slice(0,s.featured)
     const side=s.showProjects&&featured.length
-    const updates=activity(s,notes,notes.length?posts.slice(s.limit):params.has('category')||params.has('page')?[]:posts)
+    const updates=activity(s,notes,params.has('category')||params.has('page')?[]:posts)
     const comments=commentListing(s,posts,getComments)
     const belowAlbum=s.recentCommentPosition==='album'&&s.showPhotos
     const labels={fiora:'去聊天','roco-world':'翻相册','fiora-watch':'看电影','ip-query':'查 IP'}
@@ -230,12 +249,13 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     const categories=[...new Set(posts.flatMap(p=>[p.category,...p.tags.split(/[,，]/).map(t=>t.trim()).filter(Boolean)]))]
     main=`<div class="wrap inner narrow"><h1>文章归档</h1>
     <div class="filters">${['全部',...categories].map((c,i)=>`<button data-group="${i?e(c):''}" aria-pressed="${!i}">${e(c)}</button>`).join('')}</div>
-    ${posts.map(p=>`<a class="entry" data-topics="${e(JSON.stringify([p.category,...p.tags.split(/[,，]/).map(t=>t.trim())]))}" href="/${p.slug}.html"><time>${p.date}</time><strong>${e(p.title)}</strong>${icon('arrow')}</a>`).join('')||'暂无文章'}</div>`
+    ${timeline(posts)}</div>`
   }else{
     const p=posts.find(x=>path==='/'+x.slug+'.html')
     if(!p)return null
     const project=projects.find(x=>x.repo===p.repo)
-    title=p.title; description=p.intro;cover=p.cover||s.banner
+    article=p
+    title=p.title; description=p.intro;cover=listed(p)?'/share/'+p.slug+'.jpg':s.banner
     const index=posts.indexOf(p)
     const adjacent=(post,label)=>post?`<a href="/${post.slug}.html"><small>${label}</small>${e(post.title)}</a>`:'<span></span>'
     const related=posts.filter((item,i)=>Math.abs(i-index)>1&&(item.category===p.category||p.repo&&item.repo===p.repo)).slice(0,3)
@@ -243,7 +263,8 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     main=`<article class="wrap inner narrow prose">${meta(p)}<h1>${e(p.title)}</h1>${p.cover?`<img class="wide ratio-${e(p.coverRatio||'wide')}" style="${focus(p)}" src="${e(p.cover)}" alt="">`:''}
       <div class="article-body">${markdown(p.body)}</div>
       ${series.length?`<section class="series"><h2>系列 · ${e(p.series)}</h2>${series.map((post,n)=>`<a href="/${post.slug}.html" ${post===p?'aria-current="page"':''}>${n+1}. ${e(post.title)}</a>`).join('')}</section>`:''}
-      <button class="copy-post" hidden>${icon('out')} 复制文章链接</button>
+      <div class="share-actions"><button class="copy-post" hidden>${icon('out')} 复制文章链接</button>
+      ${listed(p)?`<a href="${cover}" download="${p.slug}.jpg">下载分享卡片</a>`:''}</div>
       <div class="topics">${p.tags.split(/[,，]/).map(t=>t.trim()).filter(Boolean).map(t=>`<a href="/archive.html?group=${encodeURIComponent(t)}">#${e(t)}</a>`).join('')}</div>
       ${project?row(project):''}
       ${posts.length>1?`<nav class="neighbors">${adjacent(posts[index-1],'上一篇')}${adjacent(posts[index+1],'下一篇')}</nav>`:''}
@@ -251,8 +272,15 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
       ${more('archive','返回文章归档')}
       ${s.comments&&p.allowComments?`<h2>留言</h2>${messages(p.slug,getComments(p.slug))}`:''}</article>`
   }
+  const privatePage=data.lockedSlug||article&&!listed(article)
+  const canonical=origin+(home?'/':path)
   return `<!doctype html><html lang="zh-CN" data-default="${s.theme}" data-switch="${s.showTheme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${e(title)} · ${e(s.site)}</title><meta name="description" content="${e(description)}"><link rel="icon" href="${e(s.logo)}">
+    <link rel="alternate" type="application/rss+xml" title="${e(s.site)}" href="/rss.xml">
+    ${privatePage?'<meta name="robots" content="noindex,nofollow">':article||(!params.size&&origin.startsWith('https://'))?`<link rel="canonical" href="${e(canonical)}">`:''}
+    ${article&&!privatePage?`<meta property="og:type" content="article"><meta property="og:url" content="${e(canonical)}"><meta property="og:site_name" content="${e(s.site)}">
+    <meta property="article:published_time" content="${article.publishAt}:00+08:00"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">`:''}
     <meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(description)}"><meta property="og:image" content="${e(origin+cover)}">
     <link rel="stylesheet" href="/assets/site.css"><script src="/assets/theme.js"></script><style>
     :root{--blue:${s.accent};--width:${s.width}px;--round:${s.radius}px;--height:${s.heroHeight}vw;--focus:${s.position}%}
@@ -266,7 +294,7 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     ${s.guestbook?`<a class="guestbook-entry" href="/guestbook"${path==='/guestbook'?' aria-current="page"':''}>${icon('chat')}留言板</a>`:''}
     <a class="admin-entry" href="/admin/" aria-label="管理后台" rel="nofollow">${icon('admin')}<span><span class="expanded-label">管理</span>后台</span></a>
     ${nav.length?`<button id="menu" aria-controls="navigation" aria-label="导航菜单" aria-expanded="false">${icon('menu')}${icon('close')}</button>`:''}</div></div></header>
-    <main id="main">${main}</main><footer><div class="wrap"><span>${e(s.footer||'© '+new Date().getFullYear()+' '+s.name)}</span>${s.showNotes?'<a href="/notes">碎碎念</a>':''}${s.guestbook?'<a href="/guestbook">留言板</a>':''}${s.showGithub?`<a href="${github}" ${ext}>GitHub ${icon('out')}</a>`:''}</div></footer>
+    <main id="main">${main}</main><footer><div class="wrap"><span>${e(s.footer||'© '+new Date().getFullYear()+' '+s.name)}</span><a href="/rss.xml" aria-label="订阅公开文章 RSS">RSS</a>${s.showNotes?'<a href="/notes">碎碎念</a>':''}${s.guestbook?'<a href="/guestbook">留言板</a>':''}${s.showGithub?`<a href="${github}" ${ext}>GitHub ${icon('out')}</a>`:''}</div></footer>
     <dialog aria-label="搜索"><form method="dialog">${icon('search')}<input autofocus type="search" aria-label="搜索文章和项目" maxlength="120" placeholder="搜索文章和项目…"><button aria-label="关闭">${icon('close')}</button></form><div id="matches" aria-live="polite"></div></dialog>
     ${s.showBackTop?`<button class="backtop" aria-label="返回顶部" title="返回顶部" hidden>${icon('plane')}</button>`:''}
     </body></html>`

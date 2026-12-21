@@ -11,6 +11,7 @@ import {DatabaseSync} from 'node:sqlite'
 import sharp from 'sharp'
 import {initial,validate} from '../model.mjs'
 import {render} from '../render.mjs'
+import {applyChange} from '../admin/changes.js'
 import {derivatives} from '../media.mjs'
 
 const fixture=()=>sharp({create:{width:2600,height:1300,channels:3,background:'#206eb8'}})
@@ -212,4 +213,91 @@ test('public counts exclude logged-in editors and honor the statistics switch',a
   assert.equal(stats.views,1)
   assert.deepEqual(stats.articles,[{slug,n:1}])
   assert.deepEqual(stats.projects,[{repo,n:1}])
+})
+
+test('bulk edits update server drafts, revoke old versions and preserve project visits',async t=>{
+  const {api,send}=await session(t)
+  let state=await api('state')
+  const data=state.data,post=data.posts[0],id=post.slug,repo=post.repo
+  const original={...post,tags:'JS，笔记, Node',body:'draft only'}
+  const {version}=await api('buffer',{id,post:original,rev:state.rev})
+  assert.ok((await send('project-visit',{repo})).ok)
+  async function bulk(field,from,to){
+    const change={field,from,to}
+    for(const p of data.posts)applyChange(p,change)
+    state=await api('save',{data,rev:state.rev,change})
+    return state.buffers[0]
+  }
+  const draft=await bulk('category',post.category,'开发日志')
+  assert.equal(draft.body.category,'开发日志')
+  assert.notEqual(draft.version,version)
+  await api('buffer',{id,post:original,rev:state.rev,version},409)
+  assert.equal((await bulk('tags','JS','Node')).body.tags,'Node, 笔记')
+  assert.equal((await bulk('tags','笔记','')).body.tags,'Node')
+  data.projects.find(p=>p.repo===repo).repo='renamed'
+  const renamed=await bulk('repo',repo,'renamed')
+  assert.equal(renamed.body.repo,'renamed')
+  assert.equal(renamed.body.body,'draft only')
+  assert.deepEqual(state.stats.projects,[{repo:'renamed',n:1}])
+  data.projects=data.projects.filter(p=>p.repo!=='renamed')
+  assert.equal((await bulk('repo','renamed','')).body.repo,'')
+  assert.deepEqual(state.stats.projects,[])
+})
+
+test('saving an article tolerates unrelated changes and rejects competing edits',async t=>{
+  const {api}=await session(t)
+  const {data,rev,postVersions}=await api('state')
+  const post=data.posts[0],id=post.slug,base=postVersions[id]
+  data.settings.site='Another window'
+  await api('save',{data,rev})
+  const article={...post,title:'Edited'}
+  const {version}=await api('buffer',{id,base,post:article,rev})
+  const saved=await api('save',{id,base,article,rev,buffer:id,version})
+  assert.equal(saved.data.settings.site,'Another window')
+  assert.equal(saved.data.posts[0].title,'Edited')
+  assert.equal(saved.buffers.length,0)
+  await api('save',{id,base,article:post,rev,buffer:id},409)
+  await api('buffer',{id,base,post,rev},409)
+  const newId='post-1234'
+  const added=await api('save',{id:newId,base:null,buffer:newId,article:{...post,slug:'new-article'},rev:saved.rev})
+  assert.equal(added.data.posts[0].slug,'new-article')
+  assert.equal(added.data.posts.length,data.posts.length+1)
+})
+
+test('public feeds and JPEG cards follow publication, lock and withdrawal immediately',async t=>{
+  const {api,get,owner}=await session(t)
+  const {data,rev}=await api('state')
+  const [post,draft,later]=data.posts
+  post.title='A & B <分享> 🍎'
+  post.publishAt='2021-03-08T09:30'
+  post.cover=''
+  draft.status='draft'
+  later.status='scheduled'
+  later.publishAt='2099-01-01T00:00'
+  const saved=await api('save',{data,rev})
+  const path='/share/'+post.slug+'.jpg'
+  const response=await get(path)
+  assert.equal(response.headers.get('content-type'),'image/jpeg')
+  const meta=await sharp(Buffer.from(await response.arrayBuffer())).metadata()
+  assert.deepEqual([meta.width,meta.height],[1200,630])
+  assert.ok((await (await get('/'+post.slug+'.html')).text()).includes(path))
+  assert.match(await (await get('/robots.txt')).text(),/Sitemap: http:.*\/sitemap.xml/)
+  const feeds=['/rss.xml','/sitemap.xml']
+  for(const feed of feeds){
+    const xml=await (await get(feed)).text()
+    assert.ok(xml.includes(post.slug+'.html'))
+    for(const hidden of [draft,later])assert.ok(!xml.includes(hidden.slug+'.html'))
+    if(feed==='/rss.xml'){
+      assert.match(xml,/A &amp; B &lt;分享&gt; 🍎/)
+      assert.match(xml,/08 Mar 2021 01:30:00 GMT/)
+    }
+  }
+  post.locked=true
+  const locked=await api('save',{data,rev:saved.rev,access:{slug:post.slug,pass:randomUUID()}})
+  for(const feed of feeds)assert.ok(!(await (await get(feed,owner)).text()).includes(post.slug+'.html'))
+  for(const item of data.posts)assert.equal((await get('/share/'+item.slug+'.jpg',owner)).status,404)
+  post.locked=false
+  post.status='trash'
+  await api('save',{data,rev:locked.rev})
+  assert.equal((await get(path)).status,404)
 })

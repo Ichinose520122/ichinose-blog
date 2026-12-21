@@ -350,11 +350,30 @@ footer span{margin-right:auto}
 .neighbors>*{flex:1;min-width:120px}
 .neighbors a:last-child{text-align:right}
 .prose>.more{margin:12px 0}
-.toc{margin:20px 0;background:var(--soft);border-radius:var(--round);padding:14px 18px}
+.toc{position:sticky;top:8px;z-index:1;max-height:55vh;overflow:auto;overscroll-behavior:contain;margin:20px 0;background:var(--surface);border:1px solid var(--edge);box-shadow:var(--shadow);border-radius:var(--round);padding:12px 16px;font-size:15px;scrollbar-width:thin}
 .toc summary{cursor:pointer;font-weight:600}
-.toc a{display:block;padding:6px 0;color:var(--blue)}
+.toc a{display:block;padding:7px 9px;color:var(--text);border-radius:7px;line-height:1.5}
+.toc a:hover,.toc a[aria-current]{background:var(--soft);color:var(--blue)}
+.toc a[aria-current]{font-weight:600}
+.toc[open] summary{margin-bottom:10px}
+.reading-section{min-width:0}
+.resume-reading,.share-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;color:var(--blue);font-size:14px}
+.resume-reading{margin:-10px 0 24px;padding:12px 16px;border-radius:var(--round);background:var(--soft);justify-content:space-between}
+.resume-reading button:last-child{color:var(--muted)}
+.share-actions a:hover,.resume-reading button:hover{text-decoration:underline}
+@media(min-width:1280px){
+  .reading-section{display:grid;grid-template-columns:minmax(0,1fr) 212px;margin-right:-238px;gap:26px;align-items:start}
+  .reading-section .toc{grid-column:2;grid-row:1;top:26px;max-height:calc(100vh - 60px);margin:0}
+  .reading-section .article-body{grid-column:1;grid-row:1;min-width:0}
+}
+.archive-year h2{color:var(--ink);margin-bottom:24px}
+.archive-month{border-left:1px solid var(--edge);padding:0 0 22px 22px;margin-left:6px}
+.archive-month h3{position:relative;color:var(--blue);font-size:16px}
+.archive-month h3::before{content:'';position:absolute;left:-27px;top:50%;transform:translateY(-50%);width:9px;height:9px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 4px var(--soft)}
+.archive-month .entry{padding-block:16px}
+.archive-month .entry time{font-variant-numeric:tabular-nums}
 .toc .subheading{padding-left:18px}
-.article-body :is(h2,h3){scroll-margin-top:30px}
+.article-body :is(h2,h3){scroll-margin-top:76px}
 .article-body pre button{float:right;font-size:13px;color:white;padding:4px 9px;background:#314865;border-radius:6px}
 .zoom{display:block;max-width:100%;cursor:zoom-in}
 article>.zoom{width:100%}

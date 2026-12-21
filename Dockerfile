@@ -7,6 +7,8 @@ RUN npm run build
 
 FROM node:24-bookworm-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
 COPY package*.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit && npm cache clean --force
 COPY *.mjs ./

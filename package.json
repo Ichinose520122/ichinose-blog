@@ -1,6 +1,7 @@
 {
   "name": "ichinose-blog",
   "private": true,
+  "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
     "build": "esbuild editor/index.js --bundle --platform=browser --target=es2022 --format=esm --minify --outfile=admin/editor-bundle.js",

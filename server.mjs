@@ -3,8 +3,11 @@ import {DatabaseSync,backup} from 'node:sqlite'
 import {readFileSync, mkdirSync, readdirSync, statSync, unlinkSync, createReadStream, renameSync} from 'node:fs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {randomBytes,randomUUID,timingSafeEqual,scrypt} from 'node:crypto'
+import {hash,randomBytes,randomUUID,timingSafeEqual,scrypt} from 'node:crypto'
 import {promisify} from 'node:util'
+import {applyChange} from './admin/changes.js'
+import {rss,sitemap,listed} from './publication.mjs'
+import {shareCard} from './cards.mjs'
 import {gallery} from './gallery.mjs'
 import {mediaStore} from './media.mjs'
 import {esc,initial,upgrade,summary,validate,requireThat as check,markdown,live,nowCN} from './model.mjs'
@@ -110,10 +113,31 @@ async function body(req,max=8*1024*1024){
   return Buffer.concat(parts)
 }
 function parse(buf){try{const v=JSON.parse(buf);check(v&&typeof v==='object');return v}catch{check(false,'请检查数据格式')}}
+const postVersion=post=>post?hash('sha256',JSON.stringify(post)):null
+function sameArticle(input,state){
+  return input.base!==undefined && input.base===postVersion(state.data.posts.find(p=>p.slug===input.id))
+    && !get('SELECT old FROM aliases WHERE old=?',input.id)
+}
+function updateRelated(change,previous,data){
+  const {field,from,to}=change
+  check(['repo','category','tags'].includes(field)&&typeof from==='string'&&from&&typeof to==='string'&&from!==to)
+  check(to.length<=(field==='repo'?80:field==='category'?40:300))
+  if(field==='repo'){
+    check(previous.projects.some(p=>p.repo===from)&&!data.projects.some(p=>p.repo===from))
+    check(!to||(!previous.projects.some(p=>p.repo===to)&&data.projects.some(p=>p.repo===to)))
+    if(to)run('UPDATE project_visits SET repo=? WHERE repo=?',to,from)
+    else run('DELETE FROM project_visits WHERE repo=?',from)
+  }
+  for(const row of all('SELECT id,body FROM buffers')){
+    const post=JSON.parse(row.body)
+    if(applyChange(post,change))
+      run('UPDATE buffers SET body=?,version=? WHERE id=?',JSON.stringify(post),randomUUID(),row.id)
+  }
+}
 function info(){
   const state=read()
   const comments=all('SELECT c.*,r.body AS reply FROM comments c LEFT JOIN replies r USING(id) ORDER BY c.id DESC')
-  return {...state,now:nowCN(),media:media.list(),
+  return {...state,postVersions:Object.fromEntries(state.data.posts.map(p=>[p.slug,postVersion(p)])),now:nowCN(),media:media.list(),
     comments,commentBlocks:commentsGuard.blocks(comments),buffers:all('SELECT * FROM buffers ORDER BY updated DESC').map(x=>({...x,body:JSON.parse(x.body)})),
     stats:{views:get('SELECT sum(n) AS n FROM views').n||0,today:get('SELECT n FROM views WHERE day=?',nowCN().slice(0,10))?.n||0,
       daily:all('SELECT day,n FROM views WHERE day>=? ORDER BY day',new Date(Date.now()+28800000-30*86400000).toISOString().slice(0,10)),
@@ -148,6 +172,20 @@ async function handle(req,res){
   if(route==='/healthz')return ok()
   check(req.headers.host===new URL(origin).host,'请使用 '+origin+' 访问',403)
   if(write)check(req.headers.origin===origin&&req.headers['x-ringo']==='1','请求来源无效',403)
+  if(!write){
+    if(route==='/rss.xml')return reply(rss(read().data,origin),'application/rss+xml; charset=utf-8')
+    if(route==='/sitemap.xml')return reply(sitemap(read().data,origin),'application/xml; charset=utf-8')
+    if(route==='/robots.txt')return reply('User-agent: *\nDisallow: /admin/\nDisallow: /api/\nSitemap: '+origin+'/sitemap.xml\n','text/plain; charset=utf-8')
+    const card=route.match(/^\/share\/([a-z0-9-]+)\.jpg$/)
+    if(card){
+      const {data,rev}=read()
+      const post=data.posts.find(p=>p.slug===card[1]&&listed(p))
+      check(post,'图片不存在',404)
+      const image=await shareCard(data.settings,post)
+      check(rev===read().rev,'图片已更新，请重试',404)
+      return reply(image,'image/jpeg')
+    }
+  }
   if(route==='/api/photos'&&!write){
     check(read().data.settings.showPhotos,'轮播未开启',404)
     return reply(await gallery())
@@ -257,7 +295,7 @@ async function handle(req,res){
         if(input.post){
           check(buf.length<1500000&&typeof input.post.body==='string'&&typeof input.post.title==='string','暂存内容无效或过大')
           const slug=get('SELECT slug FROM aliases WHERE old=?',input.id)?.slug||input.id
-          if(conflict||input.rev!==read().rev){
+          if(conflict||(input.rev!==read().rev&&!sameArticle(input,read()))){
             remember(slug,input.post,'冲突副本')
             return reply({error:'其他窗口已保存，本次内容已存到历史版本。刷新后可恢复。',conflict:true,slug},'application/json',409)
           }
@@ -300,7 +338,16 @@ async function handle(req,res){
       }
       case '/api/save':{
         const previous=read()
-        check(previous.rev===input.rev,'另一窗口已更新内容。请复制当前修改，再刷新页面',409)
+        // Only merge a single, unchanged article into the latest site snapshot.
+        if(input.article){
+          check(typeof input.id==='string'&&/^[a-z0-9-]{1,100}$/.test(input.id)&&input.id===input.buffer&&!input.change)
+          check(sameArticle(input,previous),'文章已变化，请刷新后处理版本冲突',409)
+          input.data=structuredClone(previous.data)
+          const index=input.data.posts.findIndex(p=>p.slug===input.id)
+          if(index===-1)input.data.posts.unshift(input.article)
+          else input.data.posts[index]=input.article
+          input.rename={old:input.id,next:input.article.slug}
+        }else check(previous.rev===input.rev,'另一窗口已更新内容。请复制当前修改，再刷新页面',409)
         validate(input.data,id=>get('SELECT id FROM media WHERE id=?',id))
         const secret=input.access
         let newKey
@@ -323,6 +370,12 @@ async function handle(req,res){
         check(Buffer.byteLength(serialized)<7900000,'文章及设置总量超过当前限制')
         db.exec('BEGIN IMMEDIATE')
         try{
+          // Reusing a retired identifier must not attribute its historical clicks to a new project.
+          for(const project of input.data.projects){
+            if(!previous.data.projects.some(p=>p.repo===project.repo))
+              run('DELETE FROM project_visits WHERE repo=?',project.repo)
+          }
+          if(input.change)updateRelated(input.change,previous.data,input.data)
           run('UPDATE site SET rev=rev+1,body=? WHERE id=1',serialized)
           if(input.buffer)run('DELETE FROM buffers WHERE id=?',input.buffer)
           for(const p of previous.data.posts){

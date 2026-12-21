@@ -1,4 +1,6 @@
 'use strict'
+import {applyChange} from './changes.js'
+import {saveLocal,removeLocal,localCopies} from './recovery.js'
 const $=(s,n=document)=>n.querySelector(s), $$=(s,n=document)=>[...n.querySelectorAll(s)]
 const app=$('#app'),picker=$('#picker')
 const e=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
@@ -36,7 +38,7 @@ async function api(path,payload){
   const res=await fetch('/api/'+path,opt), json=await res.json()
   if(!res.ok){
     if(res.status===401&&path!=='login'&&path!=='password')toast('登录已过期，请在新标签页登录后重试')
-    throw Object.assign(Error(json.error),{conflict:json.conflict,slug:json.slug})
+    throw Object.assign(Error(json.error),{status:res.status,conflict:json.conflict,slug:json.slug})
   }
   return json
 }
@@ -65,8 +67,10 @@ function startPage(){
     else go(Object.hasOwn(routes,route)?route:'home')
   }
 }
-function go(next,key='',tab=''){
+function go(next,key='',tab='',recovery=null){
   if(dirty&&!confirm(page==='edit'?'离开编辑页？请确认自动暂存已经完成。':'放弃未保存的修改？'))return
+  flushLocal()
+  clearTimeout(retryTimer)
   rich?.destroy();rich=null;previewSeq++
   app.classList.remove('focused')
   clearTimeout(bufferTimer);clearTimeout(previewTimer);dirty=false;filter=tab;page=next;id=key
@@ -80,9 +84,15 @@ function go(next,key='',tab=''){
     <nav>${nav}</nav><div class="logout">${btn('logout','退出登录','LogOut')}</div></aside>
     <div class="body"><header><div class="inline">${btn('menu','','Menu','mobile mini','打开菜单')}<span>管理后台</span>${i('ChevronRight',15)}<strong>${name}</strong></div>
     <div class="inline">${link('/','查看网站','ExternalLink')}<div class="avatar" title="${e(s.name)}"></div><strong>${e(s.name)}</strong></div></header><main></main></div>`
+  restoring=recovery
+  if(restoring)restoring.review=true
   $('main').innerHTML=({home,posts,notes,note,media,projects,profile,style,links,edit,project,comments,system,tags})[page]()
   if(page==='edit'){
     preview()
+    if(restoring){
+      dirty=true
+      $('#auto').textContent='已载入本机副本，确认后请点击立即暂存'
+    }
     const box=$('textarea[name=body]'),previewBox=$('#preview')
     box.onscroll=()=>previewBox.scrollTop=box.scrollTop/Math.max(1,box.scrollHeight-box.clientHeight)*(previewBox.scrollHeight-previewBox.clientHeight)
   }
@@ -112,7 +122,7 @@ function home(){
   return `<section class="welcome"><h1>欢迎回来，${e(s.name)}</h1><p>${clock().slice(0,10).replace('-',' 年 ').replace('-',' 月 ')} 日　${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][new Date(clock().slice(0,10)).getUTCDay()]}</p>${write()}</section>
   <div class="stats">${cards.map(([title,n,icon,r,c])=>`<button data-act="go:${r}"><span class="tile ${c}">${i(icon,23)}</span><span>${title}<b>${n}</b></span>${i('ChevronRight',16)}</button>`).join('')}</div>
   ${dashboard()}<div class="dash"><div>${panel('近期文章',postList(d.posts.filter(p=>p.status!=='trash').slice().sort((a,b)=>b.publishAt.localeCompare(a.publishAt)).slice(0,5),true),btn('go:posts','全部文章','ArrowRight','plain reverse'))}
-  ${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette'],['go:projects:urls','项目网址','Globe'],['go:note','发碎碎念','MessageCircle']].map(v=>btn(...v)).join('')}</div>`)}
+  ${recoveryList()}${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette'],['go:projects:urls','项目网址','Globe'],['go:note','发碎碎念','MessageCircle']].map(v=>btn(...v)).join('')}</div>`)}
   ${panel('站点概况',`<dl><dt>今日浏览</dt><dd>${S.stats.today}</dd><dt>累计浏览</dt><dd>${S.stats.views}</dd><dt>待审留言</dt><dd>${S.comments.filter(c=>!c.approved).length}</dd><dt>最近备份</dt><dd>${S.stats.backups[0]?.slice(7,17)||'暂无'}</dd></dl>`,mini('reload','RefreshCw','刷新'))}</div></div>${rankings()}`
 }
 function postList(list,simple=false){
@@ -121,27 +131,74 @@ function postList(list,simple=false){
   <span><strong>${p.pinned?'↑ ':''}${e(p.title)}</strong><small>${e(p.category)}　${e(p.publishAt.replace('T',' '))}</small></span></button>
   ${p.locked?i('KeyRound'):''}${badge(p)}<div class="tools">${p.status==='trash'?mini('restore:'+p.slug,'RotateCcw','还原到草稿')+mini('purge:'+p.slug,'Trash2','永久删除'):mini('edit:'+p.slug,'Pencil','编辑文章')+(!simple&&state(p)==='published'?mini('postLink:'+p.slug,'Link','复制阅读链接'):'')+(simple?'':mini('duplicate:'+p.slug,'Copy','复制到草稿')+mini('trash:'+p.slug,'Trash2','移到回收站'))}</div></div>`).join('')||empty('还没有文章，写下第一篇吧。')
 }
+function recoveryList(articleId){
+  const rows=localCopies().filter(x=>(!articleId||x.id===articleId)&&x.key!==restoring?.key)
+  if(!rows.length)return ''
+  return panel('本机未同步的文章',rows.map(x=>`<div class="row" data-time="${x.time}"><span class="grow">${e(x.post.title||'未命名文章')}<small>${e(new Date(x.time).toLocaleString())} · 仅此浏览器</small></span>${btn('recover:'+x.key,'查看与恢复')}${mini('forget:'+x.key,'X','删除本机副本')}</div>`).join(''))
+}
+function localConflict(copy){
+  return copy.base!==baseVersion(copy.id)||copy.version!==bufferToken(copy.id)||
+    d.posts.some(p=>p.slug===copy.id&&p.status==='trash')
+}
+function recover(key){
+  const copy=localCopies().find(item=>item.key===key)
+  if(!copy)return toast('本机副本已更新，请刷新列表')
+  const {post}=copy
+  const stale=localConflict(copy)
+  const label=stale?'服务器版本已变化。可将标题和正文恢复到新文章，原文及其发布设置保持不变。':'恢复后请先核对内容。文章密码需重新输入。'
+  modal('本机副本 · '+e(post.title||'未命名文章'),`<p>${label}</p><pre class="version-text">${e(post.body)}</pre>${btn('loadLocal:'+key,stale?'恢复为新文章':'载入编辑器','FileText','primary')}`)
+}
+function loadLocal(key){
+  const copy=localCopies().find(item=>item.key===key)
+  if(!copy)return toast('本机副本已更新，请刷新列表')
+  if(localConflict(copy)){
+    copy.id='post-'+Date.now().toString(36)
+    copy.post={slug:copy.id,title:copy.post.title,body:copy.post.body,category:'随笔',publishAt:clock(),allowComments:true,locked:!!copy.post.locked}
+  }
+  picker.close()
+  go('edit',copy.id,'',copy)
+}
 function buffers(){
   return panel('未提交的暂存',S.buffers.map(b=>`<div class="row"><span class="grow">${e(b.body.title||'未命名文章')}<small>${e(b.updated.replace('T',' '))}</small></span>${btn('resume:'+b.id,'继续编辑')}${mini('discard:'+b.id,'X','丢弃暂存')}</div>`).join(''))
 }
 function posts(){
   const items=d.posts.filter(p=>filter?state(p)===filter:p.status!=='trash')
-  return top('文章管理',write())+(S.buffers.length?buffers():'')+`<section class="card">
+  return top('文章管理',write())+recoveryList()+(S.buffers.length?buffers():'')+`<section class="card">
   <div class="controls"><div class="tabs">${Object.entries({'':'全部',...statuses}).map(([k,l])=>btn('go:posts:'+k,l,'',k===filter?'chosen':'')).join('')}</div><input class="find" placeholder="搜索标题、分类或标签"></div>${postList(items)}<p id="nothing" hidden>未找到匹配内容</p></section>`
 }
 function imageInput(key,label,url,optional=false){
   return `<div class="imagefield"><span>${label}</span><input name="${key}" type="hidden" value="${e(url)}"><img alt="" src="${e(url)}" ${url?'':'hidden'}><div class="inline">${btn('choose:'+key,'选择图片','Images') + (optional?mini('clear:'+key,'X','移除图片'):'')}</div></div>`
 }
-let collision=false, versionPost
+let collision=false, versionPost, restoring, localKey, localTimer, retryTimer
+const baseVersion=key=>Object.hasOwn(S.postVersions,key)?S.postVersions[key]:null
+function backupLocal(){
+  clearTimeout(localTimer);localTimer=null
+  if(page!=='edit'||!dirty)return
+  const saved=saveLocal(localKey,id,readFields(),baseVersion(id),bufferToken(id))
+  $('#localState').textContent=saved?'本机已备份，服务器确认后自动移除':'本机存储不可用，请及时导出'
+}
+function flushLocal(){
+  if(localTimer)backupLocal()
+}
+function retry(){
+  if(page!=='edit'||!dirty||collision||restoring?.review)return
+  if(!pending)return stash()
+  clearTimeout(retryTimer)
+  retryTimer=setTimeout(retry,15000)
+}
+window.addEventListener('online',retry)
+window.addEventListener('pagehide',flushLocal)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushLocal()})
 const bufferToken=key=>S.buffers.find(b=>b.id===key)?.version??null
 function edit(){
   collision=false
+  localKey=crypto.randomUUID()
   editing=d.posts.find(p=>p.slug===id)
-  const p=S.buffers.find(b=>b.id===id)?.body||editing||{title:'',slug:id,category:'随笔',tags:'',cover:'',publishAt:clock(),allowComments:true,status:'draft',body:'',intro:''}
+  const p=restoring?.post||S.buffers.find(b=>b.id===id)?.body||editing||{title:'',slug:id,category:'随笔',tags:'',cover:'',publishAt:clock(),allowComments:true,status:'draft',body:'',intro:''}
   const toolbar=[['Bold','加粗'],['Italic','斜体'],['Heading2','二级标题'],['Quote','引用'],['List','无序列表'],['ListOrdered','有序列表'],['Code','代码块'],['Link','链接'],['Image','插入图片']]
   const slider=(key,label)=>field(key,label,p[key]??50,'range','min="0" max="100"')
   return top(editing?'编辑文章':'写文章',btn('go:posts','返回列表')+btn('history','历史版本')+btn('options','发布设置','Settings')+btn('draft',editing&&state(editing)!=='draft'?'转为草稿':'保存草稿','Save')+btn('publish',editing&&state(editing)==='published'?'保存发布':'发布文章','Send','primary'))+
-    `<div id="conflict" hidden role="alert">其他窗口已修改内容。这份修改已保存为冲突副本，可在刷新后打开历史版本恢复。${btn('sync','刷新版本')}</div>
+    `${recoveryList(id)}<div id="conflict" hidden role="alert">其他窗口已修改内容。这份修改已保存为冲突副本，可在刷新后打开历史版本恢复。${btn('sync','刷新版本')}</div>
     <div class="editor">
     <div class="modes"><div class="tabs">${btn('mode:markdown','Markdown','','chosen')}${btn('mode:rich','可视化')}${btn('togglepreview','预览','Eye')}</div>
     <div class="inline">${btn('template','模板','NotebookPen','plain')}${btn('focus','专注','PanelLeft','plain')}${btn('screen:mobile','手机','Smartphone','plain','手机预览')}${btn('screen:desktop','整页','Monitor','plain','桌面预览')}</div></div>
@@ -151,6 +208,7 @@ function edit(){
     <textarea name="body" maxlength="300000" placeholder="用 Markdown 写下正文，可粘贴或拖放图片…" aria-label="文章正文">${e(p.body)}</textarea>
     <div id="rich" class="prose" hidden></div>
     <div class="foot"><span id="count"></span><span id="auto">${S.buffers.some(b=>b.id===id)?'已载入上次暂存':'修改后自动暂存'}</span></div>
+    <small id="localState" role="status">未同步的修改会暂存在本机浏览器，请使用可信设备。</small>
     <div class="editor-actions">${btn('stash','立即暂存','','plain','立即暂存 Ctrl + S')}${btn('import','导入 Markdown','','plain')}${btn('export','导出 Markdown','','plain')}<input type="file" id="mdfile" accept=".md,.markdown,.txt" hidden></div></section>
     ${panel('实时预览','<div id="preview" class="prose"></div>','<small class="live-dot">与正文同步</small>','preview')}</div>
     <div id="options" class="options">
@@ -242,26 +300,36 @@ async function screen(mode){
   $('#picker iframe').srcdoc=html.replace(/<script\b[^>]*><\/script>/g,'').replace('<input autofocus ','<input ').replace('<body ','<body inert ')
 }
 function autosave(){
-  clearTimeout(bufferTimer);preview()
+  if(restoring)restoring.review=false
+  clearTimeout(bufferTimer);clearTimeout(retryTimer);preview()
+  clearTimeout(localTimer)
+  localTimer=setTimeout(backupLocal,150)
   if(collision)return
   $('#auto').textContent='正在暂存…'
   bufferTimer=setTimeout(stash,800)
 }
 function stash(){
+  if(restoring)restoring.review=false
   clearTimeout(bufferTimer)
-  const current=id,post=readFields(),rev=S.rev
+  clearTimeout(retryTimer)
+  backupLocal()
+  const current=id,post=readFields(),rev=S.rev,base=baseVersion(id),key=localKey
+  const source=restoring
   queue=queue.then(async()=>{
-    if(collision)return
-    const {version}=await api('buffer',{id:current,post,rev,version:bufferToken(current)})
+    if(collision||key!==localKey)return
+    const {version}=await api('buffer',{id:current,post,rev,base,version:bufferToken(current)})
     S.buffers=[{id:current,body:post,updated:clock(),version},...S.buffers.filter(b=>b.id!==current)]
-    if(page==='edit'&&id===current){
+    if(page==='edit'&&id===current&&key===localKey){
       const latest=readFields()
       if(latest.autoIntro)post.intro=latest.intro
       dirty=JSON.stringify(post)!==JSON.stringify(latest)
+      if(source){removeLocal(source.key,source.time);restoring=null}
+      if(dirty)backupLocal()
+      else{removeLocal(key);$('#localState').textContent=''}
       $('#auto').textContent=dirty?'正在暂存…':'已暂存 · '+clock().slice(11)
     }
   }).catch(err=>{
-    if(page!=='edit'||id!==current)return
+    if(page!=='edit'||id!==current||key!==localKey)return
     if(err.conflict){
       collision=true
       $('#conflict').hidden=false
@@ -276,7 +344,12 @@ function stash(){
         dirty=true
         return api('checkpoint',{id:err.slug,post:last}).then(()=>{dirty=false}).catch(error=>toast(error.message))
       }
-    }else{$('#auto').textContent='暂存失败，请重试或导出';toast(err.message)}
+    }else{
+      const again=dirty&&(!err.status||err.status>=500)
+      $('#auto').textContent=again?'暂存失败，联网后自动重试':'暂存失败，请重试或导出'
+      if(again){clearTimeout(retryTimer);retryTimer=setTimeout(retry,15000)}
+      else toast(err.message)
+    }
   })
   return queue
 }
@@ -305,7 +378,7 @@ function tags(){
     const count=d.posts.filter(p=>tag?p.tags.split(/[,，]/).map(x=>x.trim()).includes(t):p.category===t).length
     return `<div class="row"><strong class="grow">${e(t)}</strong><small>${count} 篇</small>${mini('rename:'+Number(tag)+':'+encodeURIComponent(t),'Pencil','批量改名')}${mini('untag:'+Number(tag)+':'+encodeURIComponent(t),'Trash2','移除')}</div>`
   }).join('')||empty()
-  return top('分类与标签')+'<p class="sub">在文章编辑器中输入新分类或标签即可创建。批量修改也会应用于草稿及回收站。</p><div class="twocol">'+panel('分类',list(false))+panel('标签',list(true))+'</div>'
+  return top('分类与标签')+'<p class="sub">在文章编辑器中输入新分类或标签即可创建。批量修改也会应用于服务器暂存、草稿及回收站。</p><div class="twocol">'+panel('分类',list(false))+panel('标签',list(true))+'</div>'
 }
 function notes(){
   const rows=[...d.notes].sort((a,b)=>b.publishAt.localeCompare(a.publishAt))
@@ -503,6 +576,11 @@ function system(){
 function readFields(){
   return Object.fromEntries($$('main [name]').filter(el=>!el.closest('#rich,#preview')).map(el=>[el.name,el.type==='checkbox'?el.checked:['number','range'].includes(el.type)?Number(el.value):el.value]))
 }
+function bulkCommit(next,route,change){
+  for(const post of next.posts)applyChange(post,change)
+  if(change.field==='repo')for(const note of next.notes)applyChange(note,change)
+  return commit(next,route,{change})
+}
 async function commit(next=d,route=page,extra={}){
   clearTimeout(bufferTimer)
   await queue
@@ -510,12 +588,12 @@ async function commit(next=d,route=page,extra={}){
   if(extra.buffer)extra.version=bufferToken(extra.buffer)
   const editor=$('.editor')
   if(editor)editor.inert=true
-  try{assign(await api('save',{data:next,rev:S.rev,...extra}))}
+  try{assign(await api('save',{data:extra.article?undefined:next,rev:S.rev,...extra}))}
   finally{if(editor)editor.inert=false}
   dirty=false;go(route);toast('已保存，前台已同步')
 }
 async function submit(action){
-  const next=structuredClone(d),v=readFields()
+  const v=readFields()
   if(page==='edit'){
     if(!v.title.trim())return toast('请填写文章标题')
     const pass=$('#articlePass').value
@@ -531,10 +609,9 @@ async function submit(action){
     const current=readFields()
     if(Object.keys(v).some(key=>!(key==='intro'&&v.autoIntro)&&v[key]!==current[key]))return toast('内容刚刚发生变化，请确认后再保存')
     v.status=action==='draft'?'draft':v.publishAt>clock()?'scheduled':'published'
-    if(editing)next.posts[d.posts.indexOf(editing)]=v
-    else next.posts.unshift(v)
-    return commit(next,'posts',{buffer:id,rename:{old:id,next:v.slug},access:v.locked&&pass?{slug:v.slug,pass}:undefined})
+    return commit(null,'posts',{article:v,id,base:baseVersion(id),buffer:id,access:v.locked&&pass?{slug:v.slug,pass}:undefined})
   }
+  const next=structuredClone(d)
   if(page==='projects'&&filter==='urls'){
     const {urls,invalid}=checkWebsites()
     if(invalid){invalid.focus();return toast('请先修正网址')}
@@ -553,8 +630,8 @@ async function submit(action){
     if(id==='')next.projects.push(v)
     else{
       const old=d.projects[id].repo
-      for(const p of [...next.posts,...next.notes])if(p.repo===old)p.repo=v.repo
       next.projects[id]=v
+      if(old!==v.repo)return bulkCommit(next,'projects',{field:'repo',from:old,to:v.repo})
     }
     return commit(next,'projects')
   }
@@ -615,14 +692,25 @@ async function upload(files,inline=false){
 }
 async function act(el){
   const [a,k,x]=el.dataset.act.split(':')
-  const next=structuredClone(d),p=next.posts.find(o=>o.slug===k)
+  const next=page==='edit'?null:structuredClone(d)
+  const p=next?.posts.find(o=>o.slug===k)
   switch(a){
     case 'menu':app.classList.toggle('open');return
     case 'go':if(k==='media'&&!dirty)await refresh();return go(k,'',x)
     case 'reload':if(dirty&&!confirm('放弃未保存的更改并刷新？'))return;await refresh();dirty=false;return go(page)
-    case 'logout':if(dirty&&!confirm('确定退出并放弃未保存的修改？'))return;await api('logout',{});dirty=false;location.reload();return
+    case 'logout':if(dirty&&!confirm('确定退出？未同步的文章副本会保留在本机。'))return;flushLocal();await api('logout',{});dirty=false;location.reload();return
     case 'new':return go('edit','post-'+Date.now().toString(36))
     case 'edit':case 'resume':return go('edit',k)
+    case 'recover':return recover(k)
+    case 'loadLocal':return loadLocal(k)
+    case 'forget':{
+      if(!confirm('删除这份未同步的本机副本？此操作不能撤销。'))return
+      if(!removeLocal(k,Number(el.closest('.row').dataset.time)))return toast('本机副本已变化，请刷新后再试')
+      const row=el.closest('.row'),card=row.closest('.card')
+      row.remove()
+      if(card&&!card.querySelector('.row'))card.remove()
+      return toast('本机副本已删除')
+    }
     case 'discard':if(!confirm('确认丢弃这份暂存？'))return;await api('buffer',{id:k,version:bufferToken(k)});await refresh();return go(page)
     case 'save':case 'draft':case 'publish':return submit(a)
     case 'duplicate':next.posts.unshift({...p,locked:false,title:p.title+'（副本）',slug:'post-'+Date.now().toString(36),pinned:false,status:'draft'});return commit(next)
@@ -634,11 +722,7 @@ async function act(el){
       const value=a==='rename'?prompt('新名称',old)?.trim():k==='1'?'':'未分类'
       if(value==null||value===old||(!value&&a==='rename'))return
       if(a==='untag'&&!confirm('移除「'+old+'」？相关文章会保留。'))return
-      for(const item of next.posts){
-        if(k==='1')item.tags=[...new Set(item.tags.split(/[,，]/).map(t=>t.trim()===old?value:t.trim()).filter(Boolean))].join(', ')
-        else if(item.category===old)item.category=value
-      }
-      return commit(next)
+      return bulkCommit(next,page,{field:k==='1'?'tags':'category',from:old,to:value})
     }
     case 'addproject':return go('project')
     case 'project':return go('project',k)
@@ -647,7 +731,11 @@ async function act(el){
       next.projects.splice(n,0,next.projects.splice(+k,1)[0]);return commit(next)
     }
     case 'hide':next.projects[k].hidden=!next.projects[k].hidden;return commit(next)
-    case 'delproject':if(!confirm('从博客移除此项目？不会删除仓库。'))return;for(const item of [...next.posts,...next.notes])if(item.repo===next.projects[k].repo)item.repo='';next.projects.splice(+k,1);return commit(next)
+    case 'delproject':{
+      if(!confirm('从博客移除此项目及其点击统计？不会删除仓库。'))return
+      const [removed]=next.projects.splice(+k,1)
+      return bulkCommit(next,page,{field:'repo',from:removed.repo,to:''})
+    }
     case 'note':return go('note',k)
     case 'delnote':if(!confirm('删除这条碎碎念？'))return;next.notes=next.notes.filter(n=>n.id!==k);return commit(next,'notes')
     case 'copyip':await navigator.clipboard.writeText(S.comments.find(c=>c.id===+k).ip);return toast('IP 已复制')

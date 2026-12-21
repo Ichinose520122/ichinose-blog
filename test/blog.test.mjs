@@ -88,3 +88,33 @@ test('old settings load with defaults and sections can be disabled independently
   data.posts=[]
   assert.ok(render('/',data).includes('暂时还没有文章'))
 })
+
+test('recent updates merge articles with older notes regardless of the feed limit and pins',()=>{
+  const data=structuredClone(initial)
+  data.settings.limit=2
+  data.settings.updateLimit=3
+  data.posts.forEach((p,i)=>{
+    p.publishAt='2021-01-0'+(4-i)+'T00:00'
+    p.title='article-'+i
+    p.pinned=i===2
+  })
+  data.notes=[{id:'a',body:'old-note',publishAt:'2019-02-01T00:00',repo:'',hidden:false}]
+  const updates=()=>render('/',data).split('class="updates">')[1].split('</div>')[0]
+  assert.match(updates(),/article-0[\s\S]*article-1[\s\S]*article-2/)
+  assert.doesNotMatch(updates(),/old-note/)
+  data.notes[0].publishAt='2021-01-03T12:00'
+  assert.match(updates(),/article-0[\s\S]*old-note[\s\S]*article-1/)
+})
+
+test('archive groups by year and month, preserves tags and omits empty dates',()=>{
+  const data=structuredClone(initial)
+  data.posts[0].tags='阅读，书签'
+  data.posts.forEach((p,i)=>p.publishAt=['2024-02-12','2023-11-10','2024-01-15'][i]+'T00:00')
+  validate(data)
+  const page=render('/archive.html',data)
+  assert.match(page,/2024 年[\s\S]*2 月[\s\S]*1 月[\s\S]*2023 年[\s\S]*11 月/)
+  assert.equal(page.match(/class="archive-year"/g).length,2)
+  assert.match(page,/data-group="书签"/)
+  data.posts[1].status='draft'
+  assert.doesNotMatch(render('/archive.html',data),/2023 年|11 月/)
+})

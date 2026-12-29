@@ -71,7 +71,7 @@ async function session(t){
     rmSync(dir,{recursive:true,force:true,maxRetries:3})
   })
   await Promise.race([once(server.stdout,'data'),exit.then(()=>{throw Error('Server stopped')})])
-  const get=(path,cookie='')=>fetch(origin+path,{headers:{cookie}})
+  const get=(path,cookie='',headers={})=>fetch(origin+path,{headers:{cookie,...headers}})
   async function send(route,data,cookie=''){
     return fetch(origin+'/api/'+route,{method:'POST',headers:{cookie,origin,'X-Ringo':'1'},body:Buffer.isBuffer(data)?data:JSON.stringify(data)})
   }
@@ -286,22 +286,67 @@ test('note threads require approval, support replies, filter recent comments and
   const db=new DatabaseSync(file)
   try{assert.equal(db.prepare('SELECT count(*) AS n FROM replies').get().n,0)}finally{db.close()}
 })
-test('public counts exclude logged-in editors and honor the statistics switch',async t=>{
-  const {api,send,get,owner}=await session(t)
+test('page probes and legacy request totals stay separate from confirmed visits',async t=>{
+  const {api,send,get,owner,file}=await session(t)
   const {data,rev}=await api('state')
   const repo=data.projects[0].repo,slug=data.posts[0].slug
-  await get('/'+slug+'.html',owner)
-  await get('/'+slug+'.html')
+  const db=new DatabaseSync(file)
+  try{
+    db.prepare('INSERT INTO views VALUES(?,?)').run('2026-01-01',80)
+    db.prepare('INSERT INTO article_views VALUES(?,?)').run(slug,18)
+  }finally{db.close()}
+  const path='/'+slug+'.html'
+  const token=async (cookie='',headers={})=>(await (await get(path,cookie,headers)).text()).match(/data-view="([^"]+)"/)?.[1]
+  assert.equal(await token(owner),undefined)
+  for(const headers of [{'user-agent':'Googlebot/2.1'},{'user-agent':'curl/8.0'},{'sec-purpose':'prefetch'},{purpose:'preview'}]){
+    assert.equal(await token('',headers),undefined)
+  }
+  await get('/')
+  await get('/healthz')
+  const first=await token()
+  assert.ok(first)
+  await send('page-view',{token:await token()},owner)
+  await send('page-view',{token:'unknown',slug})
+  const initialStats=(await api('state')).stats
+  assert.equal(initialStats.views,0)
+  assert.equal(initialStats.legacyViews,80)
+  assert.deepEqual(initialStats.legacyArticles,[{slug,n:18}])
+  for(let n=0;n<2;n++)assert.ok((await send('page-view',{token:first,slug:'other'})).ok)
+  const active=await token()
   await send('project-visit',{repo},owner)
   await send('project-visit',{repo})
   data.settings.stats=false
   await api('save',{data,rev})
-  await get('/'+slug+'.html')
+  assert.equal(await token(),undefined)
+  await send('page-view',{token:active})
   await send('project-visit',{repo})
   const {stats}=await api('state')
   assert.equal(stats.views,1)
+  assert.equal(stats.daily.reduce((sum,row)=>sum+row.n,0),1)
   assert.deepEqual(stats.articles,[{slug,n:1}])
   assert.deepEqual(stats.projects,[{repo,n:1}])
+})
+
+test('article withdrawal cancels pending views and URL changes retain counted reads',async t=>{
+  const {api,send,get}=await session(t)
+  const {data,rev}=await api('state')
+  const post=data.posts[0]
+  const read=async()=> (await (await get('/'+post.slug+'.html')).text()).match(/data-view="([^"]+)"/)[1]
+  const pending=await read()
+  await send('page-view',{token:await read()})
+  const old=post.slug
+  post.slug='new-address'
+  let state=await api('save',{data,rev,rename:{old,next:post.slug}})
+  assert.deepEqual(state.stats.articles,[{slug:post.slug,n:1}])
+  await send('page-view',{token:pending})
+  const next=await read()
+  post.status='draft'
+  state=await api('save',{data,rev:state.rev})
+  await send('page-view',{token:next})
+  assert.equal((await api('state')).stats.views,1)
+  data.posts.shift()
+  state=await api('save',{data,rev:state.rev})
+  assert.deepEqual(state.stats.articles,[])
 })
 
 test('bulk edits update server drafts, revoke old versions and preserve project visits',async t=>{

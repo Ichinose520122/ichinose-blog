@@ -289,10 +289,20 @@ main:has(.editor)>.top .inline button{transition:background .15s,color .15s}
 .clean-list input{width:18px;min-height:18px;flex:none;accent-color:var(--blue)}
 button.danger{color:white;background:#b63440}
 .numbers,.trend,.worklinks{display:flex;gap:10px}
+.legacy-views{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.legacy-views summary{cursor:pointer;color:var(--muted);font-size:13px}
+.legacy-views[open] summary{margin-bottom:8px}
+.mood-picker{min-width:0}
+.mood-tags{display:flex;flex-wrap:wrap;gap:8px;margin:5px 0 12px}
+.mood-tags button{border-radius:20px;min-height:36px;padding:5px 12px;font-size:14px}
+.mood-tags button,.mood-picker input{font-family:"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.mood-tags button[aria-pressed=true]{border-color:var(--blue);background:var(--soft);color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
 .numbers{display:grid;grid-template-columns:repeat(4,1fr);color:var(--muted);font-size:13px}
 .numbers b{display:block;font-size:22px;color:#273852}
 .trend{height:83px;gap:5px;margin:17px 0 10px;align-items:flex-end;background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 50%)}
 .trend span{flex:1;background:linear-gradient(#5097f0,#8fcaff);height:max(4px,var(--h));position:relative;border-radius:5px 5px 0 0}
+.trend span.zero{background:var(--line);height:2px}
+.trend+.foot{padding-top:8px;margin-bottom:8px}
 .trend span:is(:hover,:focus):after{content:attr(aria-label);position:absolute;left:50%;bottom:100%;transform:translate(-50%,-4px);white-space:nowrap;z-index:1;background:#18355c;color:white;padding:5px 10px;border-radius:7px}
 .trend span:nth-child(-n+6):is(:hover,:focus):after{transform:none;left:0}
 .trend span:nth-last-child(-n+6):is(:hover,:focus):after{transform:none;left:auto;right:0}

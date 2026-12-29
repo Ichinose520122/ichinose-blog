@@ -13,6 +13,7 @@ import {mediaStore} from './media.mjs'
 import {esc,initial,upgrade,summary,validate,requireThat as check,markdown,live,nowCN,visibleNote,noteDiscussion} from './model.mjs'
 import {render,searchSite} from './render.mjs'
 import {commentGuard} from './comment-guard.mjs'
+import {isProbe,pageViews} from './analytics.mjs'
 import {clientAddress,loginGuard} from './login-guard.mjs'
 const root=fileURLToPath(new URL('.',import.meta.url))
 const home=path.resolve(process.env.DATA_DIR||path.join(root,'data'))
@@ -69,6 +70,7 @@ const digest=async(pass,salt)=>await promisify(scrypt)(pass,salt,64,{N:32768,max
 const sessions=new Map(), rates=new Map()
 const guard=loginGuard(db)
 const commentsGuard=commentGuard(db)
+const views=pageViews(db)
 function password(pass){check(typeof pass==='string'&&pass.length>=12&&pass.length<=200,'密码长度应为 12 到 200 个字符')}
 async function change(pass,first=false){
   password(pass)
@@ -96,6 +98,7 @@ async function snapshot(){
   return backing
 }
 function maintain(){
+  views.sweep()
   guard.sweep()
   commentsGuard.sweep()
   for(const [k,v] of sessions)if(v<Date.now())sessions.delete(k)
@@ -141,9 +144,11 @@ function info(){
   const comments=all('SELECT c.*,r.body AS reply FROM comments c LEFT JOIN replies r USING(id) ORDER BY c.id DESC')
   return {...state,postVersions:Object.fromEntries(state.data.posts.map(p=>[p.slug,postVersion(p)])),now:nowCN(),media:media.list(),
     comments,commentBlocks:commentsGuard.blocks(comments),buffers:all('SELECT * FROM buffers ORDER BY updated DESC').map(x=>({...x,body:JSON.parse(x.body)})),
-    stats:{views:get('SELECT sum(n) AS n FROM views').n||0,today:get('SELECT n FROM views WHERE day=?',nowCN().slice(0,10))?.n||0,
-      daily:all('SELECT day,n FROM views WHERE day>=? ORDER BY day',new Date(Date.now()+28800000-30*86400000).toISOString().slice(0,10)),
-      articles:all('SELECT slug,n FROM article_views ORDER BY n DESC'),
+    stats:{views:get('SELECT sum(n) AS n FROM engaged_views').n||0,today:get('SELECT n FROM engaged_views WHERE day=?',nowCN().slice(0,10))?.n||0,
+      daily:all('SELECT day,n FROM engaged_views WHERE day>=? ORDER BY day',new Date(Date.now()+28800000-29*86400000).toISOString().slice(0,10)),
+      articles:all('SELECT slug,n FROM engaged_articles ORDER BY n DESC'),
+      legacyViews:get('SELECT sum(n) AS n FROM views').n||0,
+      legacyArticles:all('SELECT slug,n FROM article_views ORDER BY n DESC'),
       projects:all('SELECT repo,n FROM project_visits ORDER BY n DESC'),
       version:process.version,bytes:statSync(file).size+(readdirSync(home).includes('blog.sqlite-wal')?statSync(file+'-wal').size:0),backups:backups()}}
 }
@@ -205,6 +210,14 @@ async function handle(req,res){
     return reply(searchSite({...data,posts:openPosts()},url.searchParams.get('q')||''))
   }
   if(route.startsWith('/api/')){
+    if(route==='/api/page-view'&&write){
+      throttle('page-view'+ip,90)
+      const {token}=parse(await body(req,512))
+      const {data}=read()
+      views.record(token,data.settings.stats&&!logged()&&!isProbe(req.headers),
+        slug=>data.posts.some(p=>p.slug===slug&&live(p)&&(!p.locked||canOpen(slug))))
+      return ok()
+    }
     if(route==='/api/note-like'&&write){
       throttle('apple'+ip,30)
       const {id,liked}=parse(await body(req,1024))
@@ -221,7 +234,7 @@ async function handle(req,res){
     }
     if(route==='/api/project-visit'&&write){
       const {data}=read()
-      if(!data.settings.stats||logged())return ok()
+      if(!data.settings.stats||logged()||isProbe(req.headers))return ok()
       throttle('visits'+ip,40)
       const {repo}=parse(await body(req,1024))
       check(data.projects.some(p=>!p.hidden&&p.repo===repo),'项目不存在',404)
@@ -415,6 +428,7 @@ async function handle(req,res){
             const next=input.data.posts.find(a=>a.slug===slug)
             if(!next){
               run('DELETE FROM article_views WHERE slug=?',p.slug)
+              run('DELETE FROM engaged_articles WHERE slug=?',p.slug)
               run('DELETE FROM article_keys WHERE slug=?',p.slug)
               run('DELETE FROM comments WHERE slug=?',p.slug)
               run('DELETE FROM aliases WHERE slug=?',p.slug)
@@ -423,6 +437,7 @@ async function handle(req,res){
             }
             if(slug!==p.slug){
               run('UPDATE article_views SET slug=? WHERE slug=?',slug,p.slug)
+              run('UPDATE engaged_articles SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE article_keys SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE comments SET slug=? WHERE slug=?',slug,p.slug)
               run('UPDATE revisions SET slug=? WHERE slug=?',slug,p.slug)
@@ -473,18 +488,15 @@ async function handle(req,res){
   const protectedPost=data.posts.find(p=>p.locked&&live(p)&&route==='/'+p.slug+'.html')
   const posts=openPosts()
   if(protectedPost&&canOpen(protectedPost.slug))posts.push(protectedPost)
-  const html=render(route,{...data,posts,lockedSlug:protectedPost&&!posts.includes(protectedPost)?protectedPost.slug:''},(sources,limit=-1,offset=0)=>all(
+  const lockedSlug=protectedPost&&!posts.includes(protectedPost)?protectedPost.slug:''
+  const track=req.method==='GET'&&data.settings.stats&&!logged()&&!lockedSlug&&!isProbe(req.headers)
+  const html=render(route,{...data,posts,lockedSlug,issueView:track?views.issue:null},(sources,limit=-1,offset=0)=>all(
     `SELECT c.id,c.slug,c.author,c.body,c.created,r.body AS reply,r.created AS replied
      FROM comments c LEFT JOIN replies r USING(id)
      WHERE c.approved=1 AND c.slug IN (SELECT value FROM json_each(?))
      ORDER BY c.id DESC LIMIT ? OFFSET ?`,
     JSON.stringify(Array.isArray(sources)?sources:[sources]),limit,offset),url.searchParams,origin,likeStats)
   if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
-  if(req.method==='GET'&&data.settings.stats&&!logged()){
-    run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))
-    const post=posts.find(p=>live(p)&&route==='/'+p.slug+'.html')
-    if(post)run('INSERT INTO article_views VALUES(?,1) ON CONFLICT(slug) DO UPDATE SET n=n+1',post.slug)
-  }
   return reply(html,types['.html'])
 }
 http.createServer((req,res)=>handle(req,res).catch(err=>{

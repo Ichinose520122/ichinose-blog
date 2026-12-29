@@ -104,16 +104,20 @@ function dashboard(){
   const counts=days.map(day=>S.stats.daily.find(row=>row.day===day)?.n||0)
   const high=Math.max(1,...counts),pending=S.comments.filter(c=>!c.approved).length
   const summary=[['今天',counts.at(-1)],['昨天',counts.at(-2)],['近 30 天',counts.reduce((a,b)=>a+b,0)],['累计',S.stats.views]]
-  return `<div class="dash"><div>${panel('访问趋势',`<div class="numbers">${summary.map(([t,n])=>`<span>${t}<b>${n.toLocaleString()}</b></span>`).join('')}</div>
-    <div class="trend">${days.map((day,n)=>`<span tabindex="0" aria-label="${day} · ${counts[n]} 次" style="--h:${Math.round(100*counts[n]/high)}%"></span>`).join('')}</div>
-    <div class="foot"><small>${days[0]}</small><small>${days.at(-1)}</small></div>`,`<small>${s.stats?'最近 30 天 · 页面浏览次数':'统计已关闭'}</small>`)}</div>
+  return `<div class="dash"><div>${panel('有效浏览趋势',`<div class="numbers">${summary.map(([t,n])=>`<span>${t}<b>${n.toLocaleString()}</b></span>`).join('')}</div>
+    <div class="trend">${days.map((day,n)=>`<span tabindex="0" aria-label="${day} · ${counts[n]} 次" ${counts[n]?'':'class="zero"'} style="--h:${Math.round(100*counts[n]/high)}%"></span>`).join('')}</div>
+    <div class="foot"><small>${days[0]}</small><small>${days.at(-1)}</small></div>
+    <small>前台连续停留 5 秒或主动操作计一次。同一标签页 30 秒内重复浏览同一页只算一次。已登录管理员不计入。</small>
+    ${S.stats.legacyViews?`<details class="legacy-views"><summary>旧版记录 · ${S.stats.legacyViews.toLocaleString()} 次页面请求</summary>
+      <small>旧版按请求计数，可能包含自动探测，已与有效浏览分开。以下为旧版文章请求数。</small>
+      ${S.stats.legacyArticles.map(row=>`<div class="measure"><span>${e(d.posts.find(p=>p.slug===row.slug)?.title||row.slug)}</span><b>${row.n}</b></div>`).join('')}</details>`:''}`,`<small>${s.stats?'最近 30 天 · 次':'统计已关闭'}</small>`)}</div>
     <div>${panel('待办与存储',`<div class="worklinks">${btn('go:comments','待审留言　'+pending,'MessageCircle')}${btn('go:posts:scheduled','定时文章　'+d.posts.filter(p=>state(p)==='scheduled').length,'CalendarClock')}${btn('go:media','图片占用　'+size(S.media.reduce((n,m)=>n+m.size,0)),'Images')}${btn('go:profile','更新个人近况','Activity')}</div>`)}</div></div>`
 }
 function rankings(){
   function list(items,labels){
     return items.filter(item=>labels.has(item.repo??item.slug)).slice(0,5).map(item=>`<div class="measure"><span>${e(labels.get(item.repo??item.slug))}</span><b>${item.n}</b></div>`).join('')||empty('暂时没有记录')
   }
-  return `<div class="twocol">${panel('文章阅读',list(S.stats.articles||[],new Map(d.posts.map(p=>[p.slug,p.title]))),'<small>累计浏览次数</small>')}
+  return `<div class="twocol">${panel('文章阅读',list(S.stats.articles||[],new Map(d.posts.map(p=>[p.slug,p.title]))),'<small>累计有效浏览</small>')}
     ${panel('项目访问',list(S.stats.projects||[],new Map(d.projects.map(p=>[p.repo,p.name]))),'<small>入口点击次数</small>')}</div>`
 }
 function home(){
@@ -412,12 +416,15 @@ function syncSelection(urls){
 }
 function note(){
   const n=d.notes.find(n=>n.id===id)||{publishAt:clock(),images:[],allowComments:true}
-  const moods=['😊 开心','🌿 放松','✨ 期待','🥰 幸福','☁️ 发呆','🎮 游戏中','🐟 摸鱼','😴 困了','🥲 低落','😤 烦躁']
+  const moods=['😊 开心','🌿 放松','✨ 期待','🥰 幸福','☁️ 发呆','🎮 游戏中','🐟 摸鱼','😴 困了','😔 低落','😤 烦躁']
   return top(id?'编辑碎碎念':'写碎碎念',btn('go:notes','返回')+btn('save','保存动态','Save','primary'))+
     `<div class="twocol">${panel('此刻想说',`<div class="form"><label>正文（纯文本，最多 1500 字）<textarea name="body" rows="6" maxlength="1500" placeholder="分享这一刻…">${e(n.body)}</textarea></label><div id="noteImages">${noteImages(n.images)}</div></div>`)}
     ${panel('发布设置',`<div class="form">${field('publishAt','发布时间（北京时间）',n.publishAt,'datetime-local')}
-    ${field('mood','此刻心情',n.mood,'text','list="moods" maxlength="20" placeholder="选择或输入心情，留空不显示"')}
-    <datalist id="moods">${moods.map(m=>`<option value="${m}"></option>`).join('')}</datalist>
+    <div class="mood-picker" role="group" aria-label="此刻心情">
+      <div class="inline"><strong class="grow">此刻心情</strong>${btn('mood','清空','','plain')}</div>
+      <div class="mood-tags">${moods.map(m=>`<button type="button" data-act="mood" data-mood="${m}" aria-pressed="${n.mood===m}">${m}</button>`).join('')}</div>
+      <input name="mood" aria-label="心情标签" value="${e(n.mood)}" maxlength="20" placeholder="也可以自定义心情，留空不显示">
+    </div>
     ${select('repo','关联项目',n.repo,[['','不关联'],...d.projects.map(p=>[p.repo,p.name])])}
     ${toggle('pinned','置顶这条碎碎念',n.pinned)}<small>首页优先展示最新发布的公开置顶帖。最近动态仍按时间排列。</small>
     ${toggle('allowComments','允许评论',n.allowComments)}
@@ -744,6 +751,12 @@ async function upload(files,inline=false){
 }
 async function act(el){
   const [a,k,x]=el.dataset.act.split(':')
+  if(a==='mood'){
+    const input=$('main [name=mood]')
+    input.value=el.getAttribute('aria-pressed')==='true'?'':el.dataset.mood||''
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    return
+  }
   const next=page==='edit'?null:structuredClone(d)
   const p=next?.posts.find(o=>o.slug===k)
   switch(a){
@@ -922,6 +935,7 @@ document.addEventListener('click',async event=>{
 })
 document.addEventListener('input',ev=>{
   const t=ev.target
+  if(t.name==='mood')for(const tag of $$('.mood-tags button'))tag.setAttribute('aria-pressed',String(t.value.trim()===tag.dataset.mood))
   if(t.id==='ipFilter'){
     const query=t.value.trim().toLowerCase()
     for(const row of $$('.commentrow'))row.hidden=!row.dataset.ip.toLowerCase().includes(query)

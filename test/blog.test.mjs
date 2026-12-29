@@ -156,6 +156,17 @@ test('notes pin independently of timeline order, escape moods and ignore nonpubl
     assert.throws(()=>validate({...data,notes:[{...n,...invalid}]}))
   }
 })
+test('only the old low mood preset is upgraded, while custom and empty tags are preserved',()=>{
+  const data=structuredClone(initial)
+  data.notes=['🥲 低落','🥲 自定义',''].map((mood,i)=>({id:'m'+i,mood,body:'日常',publishAt:'2022-01-01T18:00',hidden:false,repo:''}))
+  validate(data)
+  assert.deepEqual(data.notes.map(n=>n.mood),['😔 低落','🥲 自定义',''])
+  for(const page of ['/','/notes']){
+    const html=render(page,data)
+    assert.match(html,/class="tag mood">😔 低落/)
+    assert.doesNotMatch(html,/🥲 低落|class="tag mood"><\/span>/)
+  }
+})
 test('archive groups by year and month, preserves tags and omits empty dates',()=>{
   const data=structuredClone(initial)
   data.posts[0].tags='阅读，书签'

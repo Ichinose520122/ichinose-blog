@@ -355,6 +355,9 @@ footer span{margin-right:auto}
 .note-byline,.note-actions{flex-wrap:wrap}
 .note-byline .tag{font-size:12px;padding:2px 7px;gap:3px}
 .note-byline .icon{width:13px;height:13px}
+.note-author>div,.note-byline .mood{min-width:0}
+.note-author img{flex:none}
+.note-byline .mood{max-width:100%;border-radius:20px;padding:2px 9px;font-family:"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .note-actions{margin-top:14px;padding-top:10px;border-top:1px solid var(--line);justify-content:flex-end}
 .note-actions button{min-height:36px;padding:4px 10px;color:var(--text);font-size:14px;border-radius:20px}
 .note-actions button:hover,.note-toggle[aria-expanded=true]{color:var(--blue);background:var(--soft)}

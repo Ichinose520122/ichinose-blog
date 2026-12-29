@@ -1,5 +1,36 @@
 const root = document.documentElement
+function trackView(token){
+  const query=new URLSearchParams(location.search)
+  const path=location.pathname==='/index.html'?'/':location.pathname
+  const key='ringo:view:'+JSON.stringify([path,query.get('category'),query.get('page')])
+  const events=new AbortController()
+  const options={signal:events.signal,passive:true,capture:true}
+  let timer
+  const visible=()=>document.visibilityState==='visible'&&!document.prerendering
+  function confirmView(event){
+    if(!visible()||(event&&!event.isTrusted))return
+    if(!event&&!document.hasFocus())return
+    events.abort()
+    clearTimeout(timer)
+    try{
+      const now=Date.now()
+      if(now-Number(sessionStorage.getItem(key))<30000)return
+      sessionStorage.setItem(key,String(now))
+    }catch{}
+    fetch('/api/page-view',{method:'POST',keepalive:true,headers:{'X-Ringo':'1','Content-Type':'application/json'},
+      body:JSON.stringify({token})}).catch(()=>{})
+  }
+  function schedule(){
+    clearTimeout(timer)
+    if(visible()&&document.hasFocus())timer=setTimeout(confirmView,5000)
+  }
+  for(const name of ['pointerdown','keydown','wheel','touchstart','click'])addEventListener(name,confirmView,options)
+  for(const name of ['pageshow','focus','blur','visibilitychange','prerenderingchange'])addEventListener(name,schedule,options)
+  schedule()
+}
+if(document.body.dataset.view)trackView(document.body.dataset.view)
 document.addEventListener('click',event=>{
+  if(!event.isTrusted||document.visibilityState!=='visible')return
   const link=event.target.closest('a[data-project]')
   if(link)fetch('/api/project-visit',{method:'POST',keepalive:true,headers:{'X-Ringo':'1','Content-Type':'application/json'},body:JSON.stringify({repo:link.dataset.project})}).catch(()=>{})
 })

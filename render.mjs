@@ -330,7 +330,7 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     .signature{color:${s.heroColor}}.signature h1{${s.font==='kai'?'':'font-family:'+(s.font==='sans'?'sans-serif':'serif')}}
     .hero img{filter:brightness(${100-s.shade}%)}.wide,.grid section,.tile{border-radius:var(--round)}
     </style><script defer src="/assets/site.js"></script></head>
-    <body class="${home?'home':''}"><a class="skip" href="#main">跳到正文</a>
+    <body class="${home?'home':''}"${data.issueView?` data-view="${data.issueView(article?.slug)}"`:''}><a class="skip" href="#main">跳到正文</a>
     <header><div class="wrap bar"><a href="/" class="brand"><img src="${e(s.logo)}" width="34" height="34" alt=""><span>${e(s.site)}</span></a>
     <nav class="nav" aria-label="主导航" id="navigation">${nav.map(l=>`<a href="${e(l.url)}" ${(l.url===path||(home&&l.url==='/'))?'aria-current="page"':''}>${e(l.name)}</a>`).join('')}</nav>
     <div class="actions"><button id="openSearch" aria-label="搜索" title="${searchLabel} (/)" ${s.showSearch?'':'hidden'}>${icon('search')}</button><button id="theme" aria-label="切换主题" ${s.showTheme?'':'hidden'}>${icon('moon')}${icon('sun')}</button>${s.showGithub?`<a href="${github}" ${ext} aria-label="GitHub">${icon('github')}</a>`:''}

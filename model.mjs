@@ -55,6 +55,7 @@ export function upgrade(data){
     if(note && typeof note==='object'){
       note.pinned??=false
       note.mood??=''
+      if(note.mood==='🥲 低落')note.mood='😔 低落'
       note.allowComments??=true
       if(note.images===undefined)note.images=note.image?[note.image]:[]
       delete note.image

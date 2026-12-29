@@ -350,8 +350,36 @@ footer span{margin-right:auto}
 .note-link .icon,.note-project .icon{width:16px}
 .moment p,.message p{white-space:pre-wrap;line-height:1.85;margin:12px 0;overflow-wrap:anywhere}
 .moment p:last-child{margin-bottom:0}
-.highlights .moment p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.note-project{width:fit-content;max-width:100%;margin-top:14px;font-size:13px;padding:4px 9px}
+.highlights .moment>p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.note-byline,.note-actions,.note-actions button,.note-byline .tag{display:flex;align-items:center;gap:6px}
+.note-byline,.note-actions{flex-wrap:wrap}
+.note-byline .tag{font-size:12px;padding:2px 7px;gap:3px}
+.note-byline .icon{width:13px;height:13px}
+.note-actions{margin-top:14px;padding-top:10px;border-top:1px solid var(--line);justify-content:flex-end}
+.note-actions button{min-height:36px;padding:4px 10px;color:var(--text);font-size:14px;border-radius:20px}
+.note-actions button:hover,.note-toggle[aria-expanded=true]{color:var(--blue);background:var(--soft)}
+.note-actions .note-like[aria-pressed=true]{color:#bb3440;background:#ffedef}
+[data-theme=dark] .note-actions .note-like[aria-pressed=true]{color:#ffa5ad;background:#472736}
+.note-like[aria-pressed=false] img{filter:grayscale(.6);opacity:.8}
+.note-like b{font-variant-numeric:tabular-nums;font-weight:500}
+.note-like:disabled{cursor:wait}
+@media(prefers-reduced-motion:no-preference){
+  .note-like[aria-pressed=true] img{animation:apple-pop .36s ease-out}
+  @keyframes apple-pop{45%{transform:scale(1.35) rotate(-14deg)}}
+}
+.like-error:not(:empty){display:block;text-align:right;font-size:14px;color:var(--muted)}
+.note-project{margin-right:auto;width:fit-content;max-width:100%;font-size:13px;padding:4px 9px}
+.note-thread .reply{margin-top:14px;gap:10px}
+.note-thread textarea{min-height:80px;resize:vertical}
+.note-thread .message{font-size:15px;margin:6px 0;padding:12px 0}
+.note-thread .message:last-child{border-bottom:0;padding-bottom:0}
+.note-thread .message p{margin:6px 0}
+.note-thread .owner{padding:9px 14px}
+@media(max-width:480px){
+  .note-actions button{padding-inline:6px;font-size:13px;gap:4px}
+  .note-byline{gap:4px}
+  .note-author .note-link .icon{display:none}
+}
 .note-pictures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-width:570px}
 .note-pictures:is([data-count="2"],[data-count="4"]){grid-template-columns:repeat(2,minmax(0,1fr));max-width:430px}
 .note-pictures[data-count="1"]{display:block}

@@ -382,10 +382,11 @@ function tags(){
   return top('分类与标签')+'<p class="sub">在文章编辑器中输入新分类或标签即可创建。批量修改也会应用于服务器暂存、草稿及回收站。</p><div class="twocol">'+panel('分类',list(false))+panel('标签',list(true))+'</div>'
 }
 function notes(){
-  const rows=[...d.notes].sort((a,b)=>b.publishAt.localeCompare(a.publishAt))
+  const rows=[...d.notes].sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.publishAt.localeCompare(a.publishAt))
   return top('碎碎念',btn('go:note','写碎碎念','PenLine','primary'))+
     panel('动态列表',rows.map(n=>`<div class="row">
-      <button class="rowtitle" data-act="note:${n.id}">${n.images.length?`<img alt="" src="${e(thumb(n.images[0]))}">`:''}<span>${e(n.body.slice(0,90))}<small>${n.publishAt.replace('T',' ')} · ${n.images.length?n.images.length+' 张图 · ':''}${n.hidden?'仅自己可见':n.publishAt>clock()?'定时发布':s.showNotes?'已公开':'栏目已关闭'}</small></span></button>
+      <button class="rowtitle" data-act="note:${n.id}">${n.images.length?`<img alt="" src="${e(thumb(n.images[0]))}">`:''}<span>${n.pinned?'【置顶】':''}${e(n.body.slice(0,90))}<small>${n.publishAt.replace('T',' ')} · ${n.mood?e(n.mood)+' · ':''}${n.images.length?n.images.length+' 张图 · ':''}${n.hidden?'仅自己可见':n.publishAt>clock()?'定时发布':s.showNotes?'已公开':'栏目已关闭'}</small></span></button>
+      ${btn('pinnote:'+n.id,n.pinned?'取消置顶':'置顶','','plain')}
       ${btn('note:'+n.id,'编辑')}${mini('delnote:'+n.id,'Trash2','删除碎碎念')}</div>`).join('')||empty('还没有碎碎念。写一条近况，或记录一次项目更新。'),btn('go:style','首页显示设置','Settings','plain'))
 }
 function noteSelection(){
@@ -410,14 +411,21 @@ function syncSelection(urls){
   }
 }
 function note(){
-  const n=d.notes.find(n=>n.id===id)||{publishAt:clock(),images:[]}
+  const n=d.notes.find(n=>n.id===id)||{publishAt:clock(),images:[],allowComments:true}
+  const moods=['😊 开心','🌿 放松','✨ 期待','🥰 幸福','☁️ 发呆','🎮 游戏中','🐟 摸鱼','😴 困了','🥲 低落','😤 烦躁']
   return top(id?'编辑碎碎念':'写碎碎念',btn('go:notes','返回')+btn('save','保存动态','Save','primary'))+
     `<div class="twocol">${panel('此刻想说',`<div class="form"><label>正文（纯文本，最多 1500 字）<textarea name="body" rows="6" maxlength="1500" placeholder="分享这一刻…">${e(n.body)}</textarea></label><div id="noteImages">${noteImages(n.images)}</div></div>`)}
     ${panel('发布设置',`<div class="form">${field('publishAt','发布时间（北京时间）',n.publishAt,'datetime-local')}
+    ${field('mood','此刻心情',n.mood,'text','list="moods" maxlength="20" placeholder="选择或输入心情，留空不显示"')}
+    <datalist id="moods">${moods.map(m=>`<option value="${m}"></option>`).join('')}</datalist>
     ${select('repo','关联项目',n.repo,[['','不关联'],...d.projects.map(p=>[p.repo,p.name])])}
+    ${toggle('pinned','置顶这条碎碎念',n.pinned)}<small>首页优先展示最新发布的公开置顶帖。最近动态仍按时间排列。</small>
+    ${toggle('allowComments','允许评论',n.allowComments)}
+    <small>${s.noteComments?'评论审核后公开，关闭后隐藏本帖已有评论。':'碎碎念评论已在站点资料中关闭。'}</small>
     ${toggle('hidden','仅自己可见',n.hidden)}<small>${s.showNotes?'公开后会出现在碎碎念页，最新内容可同步至首页动态。':'碎碎念栏目已关闭，在外观设置开启后才会显示。'}</small></div>`)}</div>`
 }
 function comments(){
+  const names=new Map(d.notes.map(n=>['@note:'+n.id,'碎碎念 · '+n.body.slice(0,40)]))
   const blocks=S.commentBlocks||[]
   const blocked=new Set(blocks.map(b=>b.ip))
   const bans=blocks.length?panel('暂时禁止留言的 IP',blocks.map(b=>`<div class="row">
@@ -425,14 +433,14 @@ function comments(){
     ${btn('unblock:'+b.id,'解除限制')}</div>`).join('')):''
   const list=S.comments.map(c=>`<div class="commentrow" data-ip="${e(c.ip)}">
     <strong>${e(c.author)} · ${c.approved?'已公开':'待审核'}</strong>
-    <small>${e(c.created.replace('T',' '))} · ${c.slug==='@guestbook'?'独立留言板':e(c.slug)}</small>
+    <small>${e(c.created.replace('T',' '))} · ${c.slug==='@guestbook'?'独立留言板':e(names.get(c.slug)||c.slug)}</small>
     <div class="origin"><span>来源 IP</span> ${c.ip?`<code>${e(c.ip)}</code>${mini('copyip:'+c.id,'Copy','复制 IP')}
       ${blocked.has(c.ip)?'<span>已限制</span>':btn('block:'+c.id,'限制 24 小时','','plain')}`:'旧留言未记录'}</div>
     <p>${e(c.body)}</p><details><summary>${c.reply?'编辑站长回复':'回复留言'}</summary>
     <textarea aria-label="站长回复" rows="3" maxlength="1000" placeholder="回复随原留言一起公开，清空后保存可撤回回复">${e(c.reply)}</textarea>${btn('reply:'+c.id,'保存回复')}</details>
     ${btn('mod:'+c.id+':'+(c.approved?'hide':'approve'),c.approved?'撤回':'通过','Check')}
     ${mini('mod:'+c.id+':delete','Trash2','删除')}</div>`).join('')
-  const status='留言板'+(s.guestbook?'已开启':'已关闭')+' · 文章留言'+(s.comments?'已开启':'已关闭')
+  const status='留言板'+(s.guestbook?'已开启':'已关闭')+' · 文章留言'+(s.comments?'已开启':'已关闭')+' · 碎碎念评论'+(s.showNotes&&s.noteComments?'已开启':'已关闭')
   return top('留言管理',btn('reload','刷新','RefreshCw'))+bans+panel(status,
     (list?'<input type="search" id="ipFilter" aria-label="按 IP 筛选" placeholder="输入 IP 地址筛选留言"><small id="noIP" hidden>没有匹配的留言</small>'+list:empty('暂无留言')),
     btn('go:profile','防刷与留言设置','Settings','plain'))
@@ -511,12 +519,12 @@ function profile(){
     <small>留空的项目会隐藏。手机首页显示第一项，点击可查看全部。</small>
     ${Object.entries(fieldsNow).map(([key,label])=>field(key,label,s[key],'text','maxlength="70"')).join('')}</div>`)}
   ${panel('留言防刷',`<div class="form">
-    <small>独立留言板和文章留言共享限制。每条留言会在数据库中保留来源 IP，仅供后台管理。永久删除留言时一并删除该记录。</small>
+    <small>碎碎念评论、独立留言板和文章留言共享限制。每条留言会在数据库中保留来源 IP，仅供后台管理。永久删除留言时一并删除该记录。</small>
     ${field('commentGap','最短间隔（5–300 秒）',s.commentGap,'number','min="5" max="300"')}
     ${field('commentTenMinutes','每 10 分钟上限（1–30 条）',s.commentTenMinutes,'number','min="1" max="30"')}
     ${field('commentDay','每 24 小时上限（1–200 条）',s.commentDay,'number','min="1" max="200"')}
     <small>按 IPv4 地址或 IPv6 /64 网段计数。同一来源 10 分钟内不可重复提交相同内容。全站另有总量限制。</small></div>`)}
-  ${panel('公告与互动',`<div class="form">${area('announcement','首页公告（留空隐藏）',s.announcement,2)}${toggle('comments','文章留言，审核后公开',s.comments)}${toggle('guestbook','独立留言板，审核后公开',s.guestbook)}${toggle('stats','统计页面浏览和项目入口点击次数',s.stats)}</div>`)}
+  ${panel('公告与互动',`<div class="form">${area('announcement','首页公告（留空隐藏）',s.announcement,2)}${toggle('noteComments','碎碎念评论，审核后公开',s.noteComments)}${toggle('comments','文章留言，审核后公开',s.comments)}${toggle('guestbook','独立留言板，审核后公开',s.guestbook)}${toggle('stats','统计页面浏览和项目入口点击次数',s.stats)}</div>`)}
   ${panel('关于页',area('about','支持 Markdown，{{site}} 自动替换为站点名称',s.about,9))}</div></div>`
 }
 function style(){
@@ -530,7 +538,7 @@ function style(){
     ${toggle('showRecentComments','首页展示最近留言',s.showRecentComments)}
     ${select('recentCommentPosition','展示位置',s.recentCommentPosition,[['updates','文章和项目下方（整行）'],['album','冒险相册下方（侧栏）']])}
     ${num('recentCommentLimit','首页留言条数',1,10)}
-    ${select('recentCommentSource','留言来源',s.recentCommentSource,[['all','全部公开留言'],['guestbook','仅独立留言板'],['posts','仅文章评论']])}
+    ${select('recentCommentSource','留言来源',s.recentCommentSource,[['all','全部公开留言'],['guestbook','仅独立留言板'],['posts','仅文章评论'],['notes','仅碎碎念评论']])}
     ${toggle('showCommentAvatar','昵称头像',s.showCommentAvatar)}
     ${toggle('showCommentReply','站长回复',s.showCommentReply)}
     ${toggle('showCommentSource','来源名称',s.showCommentSource)}
@@ -646,6 +654,7 @@ async function submit(action){
   if(page==='note'){
     if($('#noteImages').ariaBusy==='true')return toast('请等待配图上传完成')
     v.images=noteSelection()
+    v.mood=v.mood.trim()
     if(!v.body.trim()||v.body.length>1500)return toast('请输入 1 到 1500 字的动态')
     if(id)Object.assign(next.notes.find(n=>n.id===id),v)
     else next.notes.unshift({...v,id:crypto.randomUUID()})
@@ -780,7 +789,12 @@ async function act(el){
       return bulkCommit(next,page,{field:'repo',from:removed.repo,to:''})
     }
     case 'note':return go('note',k)
-    case 'delnote':if(!confirm('删除这条碎碎念？'))return;next.notes=next.notes.filter(n=>n.id!==k);return commit(next,'notes')
+    case 'pinnote':{
+      const item=next.notes.find(n=>n.id===k)
+      item.pinned=!item.pinned
+      return commit(next,'notes')
+    }
+    case 'delnote':if(!confirm('永久删除这条碎碎念及其评论、回复和点赞？'))return;next.notes=next.notes.filter(n=>n.id!==k);return commit(next,'notes')
     case 'copyip':await navigator.clipboard.writeText(S.comments.find(c=>c.id===+k).ip);return toast('IP 已复制')
     case 'block':case 'unblock':{
       const ip=a==='block'?S.comments.find(c=>c.id===+k)?.ip:undefined

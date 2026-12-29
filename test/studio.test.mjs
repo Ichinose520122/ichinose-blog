@@ -220,6 +220,72 @@ test('all note attachments share publication and withdrawal rules',async t=>{
   data.settings.showNotes=false
   await check(404)
 })
+test('apple likes persist per browser, are idempotent and follow note visibility and deletion',async t=>{
+  const {api,send,get}=await session(t)
+  const {data,rev}=await api('state')
+  const note={id:'test',hidden:false,repo:'',body:'苹果',publishAt:'2020-01-01T11:00'}
+  data.notes=[note,{...note,id:'future',publishAt:'2099-01-01T12:00'},{...note,id:'hidden',hidden:true}]
+  let state=await api('save',{data,rev})
+  const like=(cookie,liked=true,id='test')=>send('note-like',{id,liked},cookie)
+  for(const id of ['future','hidden','absent'])assert.equal((await like('',true,id)).status,404)
+  assert.equal((await like('','yes')).status,400)
+  const first=await like('')
+  const cookie=first.headers.get('set-cookie').split(';')[0]
+  assert.deepEqual(await first.json(),{liked:true,total:1})
+  assert.deepEqual(await (await like(cookie)).json(),{liked:true,total:1})
+  assert.deepEqual(await (await like('')).json(),{liked:true,total:2})
+  for(const path of ['/','/notes']){
+    assert.match(await (await get(path,cookie)).text(),/note-like" data-id="test" aria-pressed="true"[\s\S]*已赞<\/span><b>2/)
+    assert.match(await (await get(path)).text(),/note-like" data-id="test" aria-pressed="false"/)
+  }
+  for(let i=0;i<2;i++)assert.deepEqual(await (await like(cookie,false)).json(),{liked:false,total:1})
+  data.settings.showNotes=false
+  state=await api('save',{data,rev:state.rev})
+  assert.equal((await like(cookie)).status,404)
+  data.settings.showNotes=true
+  data.notes=[]
+  state=await api('save',{data,rev:state.rev})
+  data.notes=[note]
+  await api('save',{data,rev:state.rev})
+  assert.deepEqual(await (await like(cookie)).json(),{liked:true,total:1})
+})
+test('note threads require approval, support replies, filter recent comments and clear on deletion',async t=>{
+  const {api,get,send,file}=await session(t)
+  const {data,rev}=await api('state')
+  data.settings.recentCommentSource='notes'
+  const n={id:'a',body:'海边',repo:'',hidden:false,publishAt:'2021-01-01T00:00'}
+  data.notes=[n,{...n,id:'b',allowComments:false},{...n,id:'c',hidden:true},{...n,id:'d',publishAt:'2099-01-01T00:00'}]
+  let state=await api('save',{data,rev})
+  const submit=id=>send('comment',{slug:'@note:'+id,author:'路过',body:'<日落>'})
+  const page=async path=>await (await get(path)).text()
+  for(const id of ['b','c','d','missing'])assert.equal((await submit(id)).status,403)
+  assert.equal((await submit('a')).status,200)
+  assert.doesNotMatch(await page('/notes'),/日落|@note:b/)
+  const {id}= (await api('state')).comments[0]
+  await api('moderate',{id,action:'reply',text:'晚霞很好看'})
+  await api('moderate',{id,action:'approve'})
+  for(const path of ['/','/notes','/comments']){
+    const html=await page(path)
+    assert.match(html,/&lt;日落&gt;[\s\S]*晚霞很好看/)
+    assert.doesNotMatch(html.split('<body')[1],/<日落>|127\.0\.0\.1/)
+  }
+  assert.ok((await page('/comments')).includes('/notes#message-'+id))
+  await api('moderate',{id,action:'hide'})
+  assert.doesNotMatch(await page('/notes'),/日落|晚霞很好看/)
+  await api('moderate',{id,action:'approve'})
+  for(const [obj,key,value] of [[n,'hidden',true],[n,'allowComments',false],[data.settings,'noteComments',false],[data.settings,'showNotes',false]]){
+    const previous=obj[key]
+    obj[key]=value
+    state=await api('save',{data,rev:state.rev})
+    for(const path of ['/','/notes','/comments'])assert.doesNotMatch(await page(path),/日落|晚霞很好看/)
+    obj[key]=previous
+  }
+  data.notes=[]
+  state=await api('save',{data,rev:state.rev})
+  assert.equal(state.comments.length,0)
+  const db=new DatabaseSync(file)
+  try{assert.equal(db.prepare('SELECT count(*) AS n FROM replies').get().n,0)}finally{db.close()}
+})
 test('public counts exclude logged-in editors and honor the statistics switch',async t=>{
   const {api,send,get,owner}=await session(t)
   const {data,rev}=await api('state')

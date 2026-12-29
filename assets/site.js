@@ -169,7 +169,7 @@ if (filters) {
     chooseGroup(button)
   })
 }
-document.querySelector('.reply:not(.unlock)')?.addEventListener('submit',async event=>{
+for(const form of document.querySelectorAll('.reply:not(.unlock)'))form.addEventListener('submit',async event=>{
   event.preventDefault()
   const f=event.target,output=f.querySelector('output')
   f.querySelector('button').disabled=true
@@ -177,10 +177,46 @@ document.querySelector('.reply:not(.unlock)')?.addEventListener('submit',async e
     const r=await fetch('/api/comment',{method:'POST',headers:{'Content-Type':'application/json','X-Ringo':'1'},body:JSON.stringify({slug:f.dataset.slug,...Object.fromEntries(new FormData(f))})})
     if(!r.ok)throw Error((await r.json()).error)
     f.reset()
-    output.textContent='留言已提交，等待审核。'
+    output.textContent=(f.dataset.slug.startsWith('@note:')?'评论':'留言')+'已提交，等待审核。'
   }catch(err){output.textContent=err.message}
   finally{f.querySelector('button').disabled=false}
 })
+
+function showThread(button,open){
+  button.setAttribute('aria-expanded',String(open))
+  document.getElementById(button.getAttribute('aria-controls')).hidden=!open
+}
+for(const button of document.querySelectorAll('.note-toggle')){
+  button.onclick=()=>showThread(button,button.getAttribute('aria-expanded')!=='true')
+}
+function revealNoteComment(){
+  if(!/^#(message-\d+|thread-[a-z0-9-]+)$/.test(location.hash))return
+  const target=document.getElementById(location.hash.slice(1))
+  const button=target?.closest('.moment')?.querySelector('.note-toggle')
+  if(!button)return
+  showThread(button,true)
+  target.scrollIntoView({block:'center'})
+}
+addEventListener('hashchange',revealNoteComment)
+revealNoteComment()
+for(const button of document.querySelectorAll('.note-like')){
+  button.onclick=async()=>{
+    const output=button.closest('.moment').querySelector('.like-error')
+    output.textContent=''
+    button.disabled=true
+    try{
+      const liked=button.getAttribute('aria-pressed')!=='true'
+      const response=await fetch('/api/note-like',{method:'POST',headers:{'Content-Type':'application/json','X-Ringo':'1'},
+        body:JSON.stringify({id:button.dataset.id,liked})})
+      const result=await response.json()
+      if(!response.ok){output.textContent=result.error;return}
+      button.setAttribute('aria-pressed',String(result.liked))
+      button.querySelector('span').textContent=result.liked?'已赞':'点赞'
+      button.querySelector('b').textContent=result.total
+    }catch{output.textContent='暂时无法更新点赞，请稍后再试。'}
+    finally{button.disabled=false}
+  }
+}
 
 function enableSwipes(el,move){
   let start

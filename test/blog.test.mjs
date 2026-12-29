@@ -136,6 +136,26 @@ test('note galleries validate all images and load only three thumbnails on the h
     assert.throws(()=>validate(data,()=>true))
   }
 })
+test('notes pin independently of timeline order, escape moods and ignore nonpublic pins',()=>{
+  const data=structuredClone(initial)
+  data.posts=[]
+  const n={id:'new',body:'刚刚发布',publishAt:'2022-01-01T18:00',hidden:false,repo:''}
+  data.notes=[n,{...n,id:'old',body:'之前发布',publishAt:'2020-01-01T18:00',pinned:true,mood:'<晴天>'},
+    {...n,id:'future',body:'保密',pinned:true,publishAt:'2099-01-01T18:00'},{...n,id:'secret',body:'保密',hidden:true,pinned:true}]
+  validate(data)
+  assert.equal(n.pinned,false)
+  assert.equal(n.allowComments,true)
+  assert.equal(n.mood,'')
+  const home=render('/',data)
+  assert.match(home,/id="n-old"[\s\S]*置顶[\s\S]*&lt;晴天&gt;[\s\S]*class="updates"[\s\S]*刚刚发布[\s\S]*之前发布/)
+  assert.match(render('/notes',data),/id="n-old"[\s\S]*id="n-new"/)
+  assert.doesNotMatch(home+render('/notes',data),/保密|<晴天>/)
+  data.notes[1].pinned=false
+  assert.match(render('/',data),/id="n-new"/)
+  for(const invalid of [{mood:'长'.repeat(21)},{pinned:'true'},{allowComments:0}]){
+    assert.throws(()=>validate({...data,notes:[{...n,...invalid}]}))
+  }
+})
 test('archive groups by year and month, preserves tags and omits empty dates',()=>{
   const data=structuredClone(initial)
   data.posts[0].tags='阅读，书签'

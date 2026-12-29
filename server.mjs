@@ -10,7 +10,7 @@ import {rss,sitemap,listed} from './publication.mjs'
 import {shareCard} from './cards.mjs'
 import {gallery} from './gallery.mjs'
 import {mediaStore} from './media.mjs'
-import {esc,initial,upgrade,summary,validate,requireThat as check,markdown,live,nowCN} from './model.mjs'
+import {esc,initial,upgrade,summary,validate,requireThat as check,markdown,live,nowCN,visibleNote,noteDiscussion} from './model.mjs'
 import {render,searchSite} from './render.mjs'
 import {commentGuard} from './comment-guard.mjs'
 import {clientAddress,loginGuard} from './login-guard.mjs'
@@ -30,6 +30,8 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=
   CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY, salt TEXT, hash TEXT);
   CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY,name TEXT,type TEXT,bytes BLOB);
   CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY,slug TEXT,author TEXT,body TEXT,created TEXT,approved INTEGER DEFAULT 0);
+  CREATE INDEX IF NOT EXISTS comments_by_source ON comments(slug,approved,id);
+  CREATE TABLE IF NOT EXISTS note_likes(note TEXT NOT NULL,visitor TEXT NOT NULL,PRIMARY KEY(note,visitor)) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS public_comments ON comments(slug,approved,id DESC);
   CREATE TABLE IF NOT EXISTS views(day TEXT PRIMARY KEY,n INTEGER);
   CREATE TABLE IF NOT EXISTS article_views(slug TEXT PRIMARY KEY,n INTEGER NOT NULL);
@@ -157,6 +159,12 @@ async function handle(req,res){
     return logged()||Boolean(grant&&grant.until>Date.now()&&grant.slug===slug&&grant.salt===get('SELECT salt FROM article_keys WHERE slug=?',slug)?.salt)
   }
   const openPosts=()=>read().data.posts.filter(p=>!p.locked)
+  const apple=req.headers.cookie?.match(/(?:^|;\s*)apple=([a-f0-9]{64})(?:;|$)/)?.[1]
+  const likeStats=ids=>{
+    const rows=all(`SELECT note,count(*) AS total,max(visitor=?) AS liked FROM note_likes
+      WHERE note IN (SELECT value FROM json_each(?)) GROUP BY note`,apple?hash('sha256',apple):'',JSON.stringify(ids))
+    return new Map(rows.map(row=>[row.note,row]))
+  }
   const ip=clientAddress(req,!local&&process.env.TRUST_PROXY==='1')
   const reply=(data,type='application/json; charset=utf-8',status=200)=>{
     res.writeHead(status,{'Content-Type':type})
@@ -197,6 +205,20 @@ async function handle(req,res){
     return reply(searchSite({...data,posts:openPosts()},url.searchParams.get('q')||''))
   }
   if(route.startsWith('/api/')){
+    if(route==='/api/note-like'&&write){
+      throttle('apple'+ip,30)
+      const {id,liked}=parse(await body(req,1024))
+      check(typeof id==='string'&&typeof liked==='boolean')
+      const {data}=read()
+      check(data.notes.some(n=>n.id===id&&visibleNote(data.settings,n)),'动态不存在',404)
+      const token=apple||randomBytes(32).toString('hex')
+      const visitor=hash('sha256',token)
+      if(liked){
+        if(!apple)res.setHeader('Set-Cookie',`apple=${token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secure?'; Secure':''}`)
+        run('INSERT OR IGNORE INTO note_likes(note,visitor) VALUES(?,?)',id,visitor)
+      }else if(apple)run('DELETE FROM note_likes WHERE note=? AND visitor=?',id,visitor)
+      return reply({liked,total:get('SELECT count(*) AS n FROM note_likes WHERE note=?',id).n})
+    }
     if(route==='/api/project-visit'&&write){
       const {data}=read()
       if(!data.settings.stats||logged())return ok()
@@ -235,7 +257,12 @@ async function handle(req,res){
       const {slug,author,body:text,website}=parse(await body(req,8192))
       check(!website,'留言表单无效')
       const {data}=read()
-      check(slug==='@guestbook'?data.settings.guestbook:data.settings.comments&&data.posts.some(p=>p.slug===slug&&live(p)&&p.allowComments&&(!p.locked||canOpen(slug))),'留言未开放',403)
+      check(typeof slug==='string')
+      const s=data.settings
+      const allowed=slug==='@guestbook'?s.guestbook:
+        slug.startsWith('@note:')?data.notes.some(n=>n.id===slug.slice(6)&&visibleNote(s,n)&&noteDiscussion(s,n)):
+        s.comments&&data.posts.some(p=>p.slug===slug&&live(p)&&p.allowComments&&(!p.locked||canOpen(slug)))
+      check(allowed,'留言未开放',403)
       check(typeof author==='string'&&author.trim()&&author.length<=40&&typeof text==='string'&&text.trim()&&text.length<=1000,'请检查昵称和留言内容')
       commentsGuard.submit({address:ip,slug,author,text,settings:data.settings})
       return ok()
@@ -377,6 +404,11 @@ async function handle(req,res){
           }
           if(input.change)updateRelated(input.change,previous.data,input.data)
           run('UPDATE site SET rev=rev+1,body=? WHERE id=1',serialized)
+          const remainingNotes=new Set(input.data.notes.map(n=>n.id))
+          for(const n of previous.data.notes)if(!remainingNotes.has(n.id)){
+            run('DELETE FROM comments WHERE slug=?','@note:'+n.id)
+            run('DELETE FROM note_likes WHERE note=?',n.id)
+          }
           if(input.buffer)run('DELETE FROM buffers WHERE id=?',input.buffer)
           for(const p of previous.data.posts){
             const slug=changed&&rename.old===p.slug?rename.next:p.slug
@@ -446,7 +478,7 @@ async function handle(req,res){
      FROM comments c LEFT JOIN replies r USING(id)
      WHERE c.approved=1 AND c.slug IN (SELECT value FROM json_each(?))
      ORDER BY c.id DESC LIMIT ? OFFSET ?`,
-    JSON.stringify(Array.isArray(sources)?sources:[sources]),limit,offset),url.searchParams,origin)
+    JSON.stringify(Array.isArray(sources)?sources:[sources]),limit,offset),url.searchParams,origin,likeStats)
   if(!html)return reply('<meta charset="utf-8"><p>页面不存在。<a href="/">返回首页</a></p>',types['.html'],404)
   if(req.method==='GET'&&data.settings.stats&&!logged()){
     run('INSERT INTO views VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',nowCN().slice(0,10))

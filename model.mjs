@@ -7,7 +7,10 @@ export const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;')
 export const builtin=['seaside','music','gallery','cinema'].map(x=>'/assets/'+x+'.webp').concat('/assets/apple.svg')
 export const nowCN=()=>new Date(Date.now()+28800000).toISOString().slice(0,16)
 export const live=p=>p.status==='published'||(p.status==='scheduled' && p.publishAt<=nowCN())
+export const visibleNote=(s,n)=>s.showNotes&&!n.hidden&&n.publishAt<=nowCN()
+export const noteDiscussion=(s,n)=>s.noteComments&&n.allowComments!==false
 export const defaults={
+  noteComments:true,
   commentGap:20,commentTenMinutes:5,commentDay:20,showUpdates:true,showPhotos:true,showNotes:true,guestbook:true,photoInterval:8,updateLimit:4,
   showRecentComments:true,recentCommentPosition:'updates',recentCommentLimit:3,recentCommentSource:'all',
   showCommentAvatar:true,showCommentReply:true,showCommentSource:true,
@@ -50,6 +53,9 @@ export function upgrade(data){
   data.notes??=[]
   for(const note of Array.isArray(data.notes)?data.notes:[]){
     if(note && typeof note==='object'){
+      note.pinned??=false
+      note.mood??=''
+      note.allowComments??=true
       if(note.images===undefined)note.images=note.image?[note.image]:[]
       delete note.image
     }
@@ -91,7 +97,7 @@ export function validate(data,hasImage){
   requireThat(Number.isInteger(s.mobileLimit)&&s.mobileLimit>=1&&s.mobileLimit<=10,'手机文章数量应为 1 到 10 的整数')
   for(const k of ['nowPlaying','nowListening','nowBuilding','nowWatching','nowNext'])str(s[k],70)
   requireThat(!s.nowUpdated||/^\d{4}-\d\d-\d\d$/.test(s.nowUpdated))
-  requireThat(['all','guestbook','posts'].includes(s.recentCommentSource),'请选择最近留言来源')
+  requireThat(['all','guestbook','posts','notes'].includes(s.recentCommentSource),'请选择最近留言来源')
   requireThat(Number.isInteger(s.recentCommentLimit)&&s.recentCommentLimit>=1&&s.recentCommentLimit<=10,'最近留言条数应为 1 到 10 的整数')
   for(const c of [s.accent,s.heroColor])requireThat(/^#[\da-f]{6}$/i.test(c))
   for(const [key,min,max] of [['commentGap',5,300],['commentTenMinutes',1,30],['commentDay',1,200],['photoInterval',4,60],['updateLimit',1,10],['limit',1,30],['featured',1,30],['radius',0,32],['heroHeight',18,45],['position',0,100],['shade',0,90],['width',940,1450]])
@@ -116,6 +122,7 @@ export function validate(data,hasImage){
     requireThat(typeof note.id==='string'&&/^[a-z0-9-]{1,64}$/.test(note.id)&&!noteIds.has(note.id),'动态编号无效')
     noteIds.add(note.id)
     str(note.body,1500,true);str(note.repo,80);bool(note.hidden)
+    bool(note.pinned);bool(note.allowComments);str(note.mood,20)
     requireThat(Array.isArray(note.images)&&note.images.length<=9,'每条碎碎念最多配 9 张图')
     requireThat(new Set(note.images).size===note.images.length,'配图不能重复')
     for(const url of note.images){

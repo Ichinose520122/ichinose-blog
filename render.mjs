@@ -1,19 +1,20 @@
 import {listed} from './publication.mjs'
 import { icon } from './icons.mjs'
-import { esc as e, markdown, live, nowCN } from './model.mjs'
+import { esc as e, markdown, live, visibleNote, noteDiscussion } from './model.mjs'
 
 const byDate=(a,b)=>b.publishAt.localeCompare(a.publishAt)
 const thumb=url=>e(url.startsWith('/media/')?url+'?variant=thumb':url)
 const focus=p=>'object-position:'+(p.focusX??50)+'% '+(p.focusY??50)+'%'
 
-const publicNotes=data=>data.settings.showNotes?(data.notes||[]).filter(n=>!n.hidden&&n.publishAt<=nowCN()).sort(byDate):[]
+const publicNotes=data=>(data.notes||[]).filter(n=>visibleNote(data.settings,n)).sort(byDate)
 function messages(slug,items){
+  const label=slug.startsWith('@note:')?'评论':'留言'
   return `<form class="reply" data-slug="${e(slug)}">
     <input name="author" aria-label="昵称" placeholder="昵称" maxlength="40" required>
-    <textarea name="body" aria-label="留言内容" maxlength="1000" required placeholder="写下留言，审核后公开"></textarea>
+    <textarea name="body" aria-label="${label}内容" maxlength="1000" required placeholder="写下${label}，审核后公开"></textarea>
     <input type="text" name="website" class="leave-empty" aria-hidden="true" tabindex="-1" autocomplete="off">
-    <small>为防止刷屏，提交时会随留言保存来源 IP，仅供站长管理，不会公开。</small>
-    <button>提交留言</button><output role="status"></output></form>
+    <small>为防止刷屏，提交时会随${label}保存来源 IP，仅供站长管理，不会公开。</small>
+    <button>提交${label}</button><output role="status"></output></form>
     ${items.map(c=>`<section class="message" id="message-${c.id}"><strong>${e(c.author)}</strong><time>${e(c.created.replace('T',' '))}</time>
       <p>${e(c.body)}</p>${c.reply?`<div class="owner"><strong>站长回复</strong><time>${e(c.replied.replace('T',' '))}</time><p>${e(c.reply)}</p></div>`:''}</section>`).join('')}`
 }
@@ -24,12 +25,16 @@ function commentAvatar(author){
   for(const char of author)hue=(hue*31+char.codePointAt(0))%360
   return `<span class="comment-avatar" style="--hue:${hue}" aria-hidden="true">${e(initial)}</span>`
 }
-function commentListing(s,posts,getComments,page=0){
+function commentListing(s,posts,notes,getComments,page=0){
   if(!s.showRecentComments)return ''
   const sources=new Map()
-  if(s.guestbook&&s.recentCommentSource!=='posts')sources.set('@guestbook',{url:'/guestbook',title:'独立留言板'})
-  if(s.comments&&s.recentCommentSource!=='guestbook')for(const post of posts){
+  const include=kind=>s.recentCommentSource==='all'||s.recentCommentSource===kind
+  if(s.guestbook&&include('guestbook'))sources.set('@guestbook',{url:'/guestbook',title:'独立留言板'})
+  if(s.comments&&include('posts'))for(const post of posts){
     if(post.allowComments)sources.set(post.slug,{url:'/'+post.slug+'.html',title:post.title})
+  }
+  if(include('notes'))for(const n of notes){
+    if(noteDiscussion(s,n))sources.set('@note:'+n.id,{url:'/notes',title:'碎碎念 · '+n.body.slice(0,24)})
   }
   if(!sources.size)return ''
   const pageSize=15
@@ -59,7 +64,7 @@ function commentListing(s,posts,getComments,page=0){
     <div class="heading"><h2>${icon('chat')}最近留言</h2><a class="more" href="/comments">全部留言 ${icon('arrow')}</a></div>
     ${cards}</section>`
 }
-function moment(s,n,project,projectAttrs,preview=false){
+function moment(s,n,project,projectAttrs,preview,likes,comments){
   const url='/notes#n-'+n.id
   const images=n.images||[]
   const pictures=images.length?`<div class="note-pictures" data-count="${images.length}">
@@ -68,10 +73,23 @@ function moment(s,n,project,projectAttrs,preview=false){
       ${preview&&i===2&&images.length>3?`<span>+${images.length-3}</span>`:''}</a>`).join('')}</div>`:''
   return `<article class="moment" id="n-${n.id}">
     <div class="note-author"><img src="${e(s.logo)}" alt="" width="40" height="40">
-      <div><strong>${e(s.name)}</strong>${s.showDate?`<time datetime="${n.publishAt}+08:00">${n.publishAt.replace('T',' ')}</time>`:''}</div>
+      <div><div class="note-byline"><strong>${e(s.name)}</strong>
+        ${n.pinned?`<span class="tag pinned">${icon('pin')}置顶</span>`:''}
+        ${n.mood?`<span class="tag mood">${e(n.mood)}</span>`:''}</div>
+        ${s.showDate?`<time datetime="${n.publishAt}+08:00">${n.publishAt.replace('T',' ')}</time>`:''}</div>
       <a class="note-link" href="${url}">${preview?'查看原帖':'永久链接'} ${icon('arrow')}</a></div>
     <p>${e(n.body)}</p>${pictures}
-    ${project?`<a class="note-project tag mint" href="${e(project.url||project.source)}" ${projectAttrs(project)}>${icon(project.icon)}${e(project.name)} ${icon('out')}</a>`:''}
+    <div class="note-actions">
+      ${project?`<a class="note-project tag mint" href="${e(project.url||project.source)}" ${projectAttrs(project)}>${icon(project.icon)}${e(project.name)} ${icon('out')}</a>`:''}
+      <button class="note-like" data-id="${n.id}" aria-pressed="${Boolean(likes?.liked)}" title="送一颗小苹果，再点取消">
+        <img src="/assets/apple.svg" alt="" width="20" height="20"><span>${likes?.liked?'已赞':'点赞'}</span><b>${likes?.total||0}</b></button>
+      ${comments?`<button class="note-toggle" aria-controls="thread-${n.id}" aria-expanded="false">${icon('chat')} 评论 ${comments.length}</button>`:''}
+    </div>
+    <output class="like-error" role="status"></output>
+    ${comments?`<div class="note-thread" id="thread-${n.id}" hidden>
+      ${messages('@note:'+n.id,preview?comments.slice(0,3):comments)}
+      ${preview&&comments.length>3?`<a class="more" href="/notes#thread-${n.id}">查看全部 ${comments.length} 条评论 ${icon('arrow')}</a>`:''}
+    </div>`:''}
   </article>`
 }
 function activity(s,notes,posts,renderNote){
@@ -188,28 +206,32 @@ function homeFeed(posts,s,params,meta){
   </section>`
 }
 
-export function render(path,data,getComments=()=>[],params=new URLSearchParams(),origin=''){
+export function render(path,data,getComments=()=>[],params=new URLSearchParams(),origin='',getLikes=()=>new Map()){
   const s=data.settings
   const projects=data.projects.filter(p=>!p.hidden)
   const posts=data.posts.filter(live).sort(byDate)
-  const notes=publicNotes(data)
+  const notes=publicNotes(data).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned))
   const nav=s.nav.filter(item=>item.url!=='/guestbook')
   const searchLabel=s.showNotes?'搜索碎碎念、文章和项目':'搜索文章和项目'
   const github='https://github.com/'+encodeURIComponent(s.github)
   const ext='target="_blank" rel="noopener noreferrer"'
   const projectAttrs=p=>ext+(s.stats?' data-project="'+e(p.repo)+'"':'')
-  const renderNote=(n,preview=false)=>moment(s,n,projects.find(p=>p.repo===n.repo),projectAttrs,preview)
   const more=(page,label)=>`<a class="more" href="/${page}.html">${e(label)}${icon('arrow')}</a>`
   const row=p=>`<a class="project" href="${e(p.url||p.source)}" ${projectAttrs(p)}><span class="tile ${p.color}">${icon(p.icon)}</span><span><strong>${e(p.name)}</strong><small>${e(p.summary)}</small></span>${icon('out')}</a>`
   const meta=p=>`<div class="meta">${p.pinned?`<span class="tag pinned">${icon('pin')}置顶</span>`:''}<span class="tag ${p.category==='游戏随笔'?'mint':''}">${e(p.category)}</span>${s.showDate?`<time datetime="${p.date}">${icon('calendar')}${p.date.replaceAll('-','.')}</time>`:''}${s.showTime?`<span class="reading">${icon('clock')}${Math.max(1,Math.ceil(p.body.length/350))} 分钟</span>`:''}</div>`
   let title,main,description=s.tagline,cover=s.banner,article
   const home=path==='/'||path==='/index.html'
+  const displayed=home&&s.showUpdates?notes.slice(0,1):path==='/notes'?notes:[]
+  const likes=displayed.length?getLikes(displayed.map(n=>n.id)):new Map()
+  const threads=new Map(displayed.filter(n=>noteDiscussion(s,n)).map(n=>['@note:'+n.id,[]]))
+  if(threads.size)for(const c of getComments?.([...threads.keys()])||[])threads.get(c.slug)?.push(c)
+  const renderNote=(n,preview=false)=>moment(s,n,projects.find(p=>p.repo===n.repo),projectAttrs,preview,likes.get(n.id),threads.get('@note:'+n.id))
   if(home){
     title=s.name
     const featured=projects.filter(p=>p.featured).slice(0,s.featured)
     const side=s.showProjects&&featured.length
     const updates=activity(s,notes,params.has('category')||params.has('page')?[]:posts,renderNote)
-    const comments=commentListing(s,posts,getComments)
+    const comments=commentListing(s,posts,notes,getComments)
     const belowAlbum=s.recentCommentPosition==='album'&&s.showPhotos
     const labels={fiora:'去聊天','roco-world':'翻相册','fiora-watch':'看电影','ip-query':'查 IP'}
     const quick=side&&s.showShortcuts&&featured.some(p=>p.url)?`<nav class="quick-projects wrap" aria-label="常用项目">${featured.slice(0,4).map(p=>`<a href="${e(p.url||p.source)}" ${projectAttrs(p)}><span class="tile ${p.color}">${icon(p.icon)}</span><span>${e(p.shortLabel||p.url&&Object.hasOwn(labels,p.repo)&&labels[p.repo]||p.name)}</span></a>`).join('')}</nav>`:''
@@ -244,7 +266,7 @@ export function render(path,data,getComments=()=>[],params=new URLSearchParams()
     title='全部留言'
     const page=Number(params.get('page')||1)
     if(!Number.isSafeInteger(page)||page<1||page>1000000)return null
-    const listing=commentListing(s,posts,getComments,page)
+    const listing=commentListing(s,posts,notes,getComments,page)
     if(page>1&&!listing)return null
     main=`<div class="wrap inner narrow comment-archive"><h1>全部留言</h1>${listing||'<p>还没有公开留言。</p>'}</div>`
   }else if(path==='/notes'&&s.showNotes){

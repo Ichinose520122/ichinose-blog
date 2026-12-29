@@ -437,7 +437,28 @@ for(const code of document.querySelectorAll('.article-body pre code')){
   }
   code.parentNode.prepend(button)
 }
-const photos=[...document.querySelectorAll('.article-body img,article.prose > .wide,.moment img')].filter(img=>!img.closest('a'))
+for(const link of document.querySelectorAll('.note-stream .note-link')){
+  if(!navigator.clipboard?.writeText)break
+  link.textContent='复制链接'
+  link.addEventListener('click',async event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+    event.preventDefault()
+    try{
+      await navigator.clipboard.writeText(link.href)
+      link.textContent='已复制'
+      setTimeout(()=>link.textContent='复制链接',1800)
+    }catch{location.href=link.href}
+  })
+}
+for(const group of document.querySelectorAll('.note-pictures')){
+  const links=[...group.querySelectorAll('a')]
+  links.forEach((link,index)=>link.addEventListener('click',event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+    event.preventDefault()
+    lightbox(links.map(a=>({src:a.href,label:'碎碎念配图'})),index)
+  }))
+}
+const photos=[...document.querySelectorAll('.article-body img,article.prose > .wide')].filter(img=>!img.closest('a'))
 for(const image of photos){
   const button=document.createElement('button')
   button.className='zoom'

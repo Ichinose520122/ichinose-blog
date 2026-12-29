@@ -56,7 +56,8 @@ export function references(data,origin){
   prose(s.about,'关于页面',true)
   for(const l of [...s.nav,...s.friends])direct(l.url,'站点链接 · '+l.name,true)
   for(const project of data.projects)for(const link of [project.url,project.source])direct(link,'项目 · '+project.name,!project.hidden)
-  for(const n of data.notes)direct(n.image,'碎碎念 · '+n.body.slice(0,32),s.showNotes&&!n.hidden,n.publishAt)
+  for(const n of data.notes)for(const url of n.images)
+    direct(url,'碎碎念 · '+n.body.slice(0,32),s.showNotes&&!n.hidden,n.publishAt)
   for(const p of data.posts){
     const args=[articleLabel(p),
       ['published','scheduled'].includes(p.status),p.status==='scheduled'?p.publishAt:'',p.locked?p.slug:'']

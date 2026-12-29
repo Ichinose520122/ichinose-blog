@@ -48,6 +48,12 @@ export const markdown=text=>md.parse(text)
 // Older sites may still use the unedited introductory sentence.
 export function upgrade(data){
   data.notes??=[]
+  for(const note of Array.isArray(data.notes)?data.notes:[]){
+    if(note && typeof note==='object'){
+      if(note.images===undefined)note.images=note.image?[note.image]:[]
+      delete note.image
+    }
+  }
   for(const post of Array.isArray(data.posts)?data.posts:[]){
     if(post?.autoIntro===undefined&&typeof post?.body==='string'){
       const legacy=post.body.replace(/!\[[^\]]*]\([^)]*\)/g,'').replace(/[#>*_`]/g,'').slice(0,100)
@@ -110,7 +116,12 @@ export function validate(data,hasImage){
     requireThat(typeof note.id==='string'&&/^[a-z0-9-]{1,64}$/.test(note.id)&&!noteIds.has(note.id),'动态编号无效')
     noteIds.add(note.id)
     str(note.body,1500,true);str(note.repo,80);bool(note.hidden)
-    if(note.image)picture(note.image)
+    requireThat(Array.isArray(note.images)&&note.images.length<=9,'每条碎碎念最多配 9 张图')
+    requireThat(new Set(note.images).size===note.images.length,'配图不能重复')
+    for(const url of note.images){
+      str(url,100,true)
+      picture(url)
+    }
     requireThat(typeof note.publishAt==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(note.publishAt)&&Number.isFinite(Date.parse(note.publishAt+'+08:00')),'请填写动态发布时间')
   }
   const slugs=new Set(['index','about','projects','archive','admin'])

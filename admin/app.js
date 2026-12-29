@@ -119,7 +119,8 @@ function rankings(){
 function home(){
   const published=d.posts.filter(p=>state(p)==='published').length
   const cards=[['文章总数',d.posts.filter(p=>p.status!=='trash').length,'FileText','posts','blue'],['已发布',published,'CircleCheck','posts:published','green'],['草稿箱',d.posts.filter(p=>p.status==='draft').length,'FilePenLine','posts:draft','gold'],['项目总数',d.projects.length,'Blocks','projects','purple']]
-  return `<section class="welcome"><h1>欢迎回来，${e(s.name)}</h1><p>${clock().slice(0,10).replace('-',' 年 ').replace('-',' 月 ')} 日　${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][new Date(clock().slice(0,10)).getUTCDay()]}</p>${write()}</section>
+  return `<section class="welcome"><h1>欢迎回来，${e(s.name)}</h1><p>${clock().slice(0,10).replace('-',' 年 ').replace('-',' 月 ')} 日　${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][new Date(clock().slice(0,10)).getUTCDay()]}</p>
+  <div class="inline">${btn('go:note','发碎碎念','MessageCircle','primary')}${btn('new','写文章','PenLine')}</div></section>
   <div class="stats">${cards.map(([title,n,icon,r,c])=>`<button data-act="go:${r}"><span class="tile ${c}">${i(icon,23)}</span><span>${title}<b>${n}</b></span>${i('ChevronRight',16)}</button>`).join('')}</div>
   ${dashboard()}<div class="dash"><div>${panel('近期文章',postList(d.posts.filter(p=>p.status!=='trash').slice().sort((a,b)=>b.publishAt.localeCompare(a.publishAt)).slice(0,5),true),btn('go:posts','全部文章','ArrowRight','plain reverse'))}
   ${recoveryList()}${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette'],['go:projects:urls','项目网址','Globe'],['go:note','发碎碎念','MessageCircle']].map(v=>btn(...v)).join('')}</div>`)}
@@ -384,13 +385,34 @@ function notes(){
   const rows=[...d.notes].sort((a,b)=>b.publishAt.localeCompare(a.publishAt))
   return top('碎碎念',btn('go:note','写碎碎念','PenLine','primary'))+
     panel('动态列表',rows.map(n=>`<div class="row">
-      <button class="rowtitle" data-act="note:${n.id}">${n.image?`<img alt="" src="${e(n.image)}">`:''}<span>${e(n.body.slice(0,90))}<small>${n.publishAt.replace('T',' ')} · ${n.hidden?'仅自己可见':n.publishAt>clock()?'定时发布':s.showNotes?'已公开':'栏目已关闭'}</small></span></button>
+      <button class="rowtitle" data-act="note:${n.id}">${n.images.length?`<img alt="" src="${e(thumb(n.images[0]))}">`:''}<span>${e(n.body.slice(0,90))}<small>${n.publishAt.replace('T',' ')} · ${n.images.length?n.images.length+' 张图 · ':''}${n.hidden?'仅自己可见':n.publishAt>clock()?'定时发布':s.showNotes?'已公开':'栏目已关闭'}</small></span></button>
       ${btn('note:'+n.id,'编辑')}${mini('delnote:'+n.id,'Trash2','删除碎碎念')}</div>`).join('')||empty('还没有碎碎念。写一条近况，或记录一次项目更新。'),btn('go:style','首页显示设置','Settings','plain'))
 }
+function noteSelection(){
+  return $$('#noteImages [data-src]').map(item=>item.dataset.src)
+}
+function noteImages(urls){
+  return `<div class="cardhead"><strong>配图 · ${urls.length} / 9</strong>${btn('choose:images','选择或上传','Images')}</div>
+    <div class="note-grid">${urls.map((url,k)=>`<div data-src="${e(url)}">
+      <img src="${e(thumb(url))}" alt="配图 ${k+1}">
+      <div>${k?mini('moveimage:'+k+':-1','ArrowUp','前移'):''}${k+1<urls.length?mini('moveimage:'+k+':1','ArrowDown','后移'):''}${mini('removeimage:'+k,'X','移除配图')}</div>
+    </div>`).join('')}</div><small>可直接将图片粘贴或拖入正文，按排列顺序展示。</small>`
+}
+function syncSelection(urls){
+  $('#noteImages').innerHTML=noteImages(urls)
+  if(picker.open&&picker.dataset.key==='images'){
+    $('#pickedCount').textContent='已选 '+urls.length+' / 9'
+    for(const button of $$('.thumb',picker)){
+      const index=urls.indexOf(button.dataset.act.slice('pick:'.length))
+      button.setAttribute('aria-pressed',String(index>=0))
+      button.dataset.order=index+1
+    }
+  }
+}
 function note(){
-  const n=d.notes.find(n=>n.id===id)||{publishAt:clock()}
+  const n=d.notes.find(n=>n.id===id)||{publishAt:clock(),images:[]}
   return top(id?'编辑碎碎念':'写碎碎念',btn('go:notes','返回')+btn('save','保存动态','Save','primary'))+
-    `<div class="twocol">${panel('此刻想说',`<div class="form">${area('body','正文（纯文本，最多 1500 字）',n.body,9)}${imageInput('image','配图',n.image,true)}</div>`)}
+    `<div class="twocol">${panel('此刻想说',`<div class="form"><label>正文（纯文本，最多 1500 字）<textarea name="body" rows="6" maxlength="1500" placeholder="分享这一刻…">${e(n.body)}</textarea></label><div id="noteImages">${noteImages(n.images)}</div></div>`)}
     ${panel('发布设置',`<div class="form">${field('publishAt','发布时间（北京时间）',n.publishAt,'datetime-local')}
     ${select('repo','关联项目',n.repo,[['','不关联'],...d.projects.map(p=>[p.repo,p.name])])}
     ${toggle('hidden','仅自己可见',n.hidden)}<small>${s.showNotes?'公开后会出现在碎碎念页，最新内容可同步至首页动态。':'碎碎念栏目已关闭，在外观设置开启后才会显示。'}</small></div>`)}</div>`
@@ -506,7 +528,7 @@ function style(){
   ${num('heroHeight','桌面高度 vw',18,45)}${num('position','手机焦点 %',0,100)}${num('shade','压暗程度 %',0,90)}${num('radius','图片圆角 px',0,32)}</div></div>`)}
   ${panel('最近留言',`<div class="form">
     ${toggle('showRecentComments','首页展示最近留言',s.showRecentComments)}
-    ${select('recentCommentPosition','展示位置',s.recentCommentPosition,[['updates','最近动态下方（整行）'],['album','冒险相册下方（侧栏）']])}
+    ${select('recentCommentPosition','展示位置',s.recentCommentPosition,[['updates','文章和项目下方（整行）'],['album','冒险相册下方（侧栏）']])}
     ${num('recentCommentLimit','首页留言条数',1,10)}
     ${select('recentCommentSource','留言来源',s.recentCommentSource,[['all','全部公开留言'],['guestbook','仅独立留言板'],['posts','仅文章评论']])}
     ${toggle('showCommentAvatar','昵称头像',s.showCommentAvatar)}
@@ -515,14 +537,14 @@ function style(){
     <small>仅展示审核通过的公开留言。相册关闭时，留言移至页面下方。这里的设置不影响顶栏留言板入口和原文。</small>
   </div>`)}</div><div>
   ${panel('首页布局',`<div class="form two">${field('postTitle','文章栏目标题',s.postTitle)}${field('projectTitle','项目栏目标题',s.projectTitle)}${num('limit','文章数量',1,30)}${num('featured','精选项目数量',1,30)}${num('width','内容宽度 px',940,1450)}</div>`)}
-  ${panel('首页动态与相册',`<div class="form">${toggle('showNotes','公开碎碎念栏目',s.showNotes)}${toggle('showUpdates','最近动态（文章与碎碎念）',s.showUpdates)}
+  ${panel('首页动态与相册',`<div class="form">${toggle('showNotes','公开碎碎念栏目',s.showNotes)}${toggle('showUpdates','首页展示最新碎碎念和最近动态',s.showUpdates)}
     ${num('updateLimit','动态条数',1,10)}${toggle('showPhotos','显示 Roco World 公开相册',s.showPhotos)}
     ${select('photoOrder','照片顺序',s.photoOrder,[['random','随机展示'],['latest','按图库返回顺序']])}
     ${toggle('photoThumbs','显示四张缩略图',s.photoThumbs)}${toggle('photoAutoplay','自动播放',s.photoAutoplay)}
     ${num('photoInterval','轮播间隔，秒',4,60)}<small>主图可放大，点照片标题前往图库。关闭相册后不再请求图库。</small></div>`)}
   ${panel('手机与阅读',`<div class="form">${select('mobileFeed','手机文章卡片',s.mobileFeed,[['compact','紧凑 · 左图右文'],['reading','阅读 · 大图在上']])}
     ${num('mobileLimit','手机首页先展示几篇',1,10)}${toggle('showBackTop','纸飞机返回顶部',s.showBackTop)}</div>`)}
-  ${panel('显示选项',`<div class="form">${Object.entries({showHero:'首页主图',showPlane:'纸飞机装饰',showShortcuts:'主图快捷入口',showCategories:'首页文章分类',showProjects:'精选项目栏',showGithub:'GitHub 链接',showSearch:'站内搜索',showTheme:'明暗模式切换',showDate:'文章日期',showTime:'预计阅读时间'}).map(([k,l])=>toggle(k,l,s[k]??true)).join('')}</div>`)}</div></div>`
+  ${panel('显示选项',`<div class="form">${Object.entries({showHero:'首页主图',showPlane:'纸飞机装饰',showShortcuts:'主图快捷入口',showCategories:'首页文章分类',showProjects:'精选项目栏',showGithub:'GitHub 链接',showSearch:'站内搜索',showTheme:'明暗模式切换',showDate:'文章和动态日期',showTime:'预计阅读时间'}).map(([k,l])=>toggle(k,l,s[k]??true)).join('')}</div>`)}</div></div>`
 }
 const linkrow=(l={})=>`<div class="linkrow"><input aria-label="名称" placeholder="名称" value="${e(l.name)}"><input aria-label="地址" placeholder="https:// 或 /路径" value="${e(l.url)}">${mini('up','ArrowUp','上移')}${mini('down','ArrowDown','下移')}${mini('remove','Trash2','移除')}</div>`
 function links(){
@@ -532,13 +554,16 @@ const builtin=['seaside.webp','music.webp','gallery.webp','cinema.webp','apple.s
 function gallery(selecting=false){
   return `<label class="drop">${i('CloudUpload',25)}点击或拖入图片 · 支持多选 <small>PNG、JPEG、WebP、GIF，每张最多 12 MB</small><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label>
   <div class="upload-settings">${toggle('keepFile','本次保留原文件',s.keepOriginal)}<small>缩略图和阅读图会去掉 GPS 等元数据。原文件可能带有位置，仅供管理员下载。上传后默认私有，公开内容引用时可见。</small></div>
-  <div class="gallery">${[...S.media,...builtin].map(m=>{
+  <div class="gallery">${galleryItems(selecting)}</div>`
+}
+function galleryItems(selecting){
+  return [...S.media,...builtin].map(m=>{
     const url=m.src||'/media/'+m.id
     const status=!m.id?'内置':!m.refs.length?'未引用':m.public?'公开':'私有'
     return `<div><button class="thumb" data-act="${selecting?'pick':'view'}:${url}"><img src="${thumb(url)}" alt="${e(m.name)}" loading="lazy">
       <span class="badge ${m.public?'published':m.id&&!m.refs.length?'draft':''}">${status}</span></button>
     <div class="inline"><div class="grow" title="${e(m.name)}">${e(m.name)}<small>${m.id?size(m.size)+' · '+m.refs.length+' 处引用':'站点插画'}</small></div>${selecting?mini('pick:'+url,'Check','使用'):mini('copy:'+url,'Copy','复制地址')+(m.id&&!m.refs.length?mini('delimage:'+m.id,'Trash2','预览并删除'):'')}</div></div>`
-  }).join('')}</div>`
+  }).join('')
 }
 function media(){
   const unused=S.media.filter(m=>!m.refs.length)
@@ -619,6 +644,8 @@ async function submit(action){
     return commit(next,'projects')
   }
   if(page==='note'){
+    if($('#noteImages').ariaBusy==='true')return toast('请等待配图上传完成')
+    v.images=noteSelection()
     if(!v.body.trim()||v.body.length>1500)return toast('请输入 1 到 1500 字的动态')
     if(id)Object.assign(next.notes.find(n=>n.id===id),v)
     else next.notes.unshift({...v,id:crypto.randomUUID()})
@@ -656,8 +683,9 @@ function insert(text,wrap='',fallback=''){
 function choose(key){
   document.body.append($('#toast'))
   picker.dataset.key=key
-  picker.innerHTML=top('选择图片',mini('close','X','关闭'))+gallery(true)
+  picker.innerHTML=top('选择图片',key==='images'?'<span id="pickedCount" role="status"></span>'+btn('close','完成','Check','primary'):mini('close','X','关闭'))+gallery(true)
   if(!picker.open)picker.showModal()
+  if(key==='images')syncSelection(noteSelection())
 }
 function setImage(key,url){
   if(key==='body')rich?rich.image(url):insert('![图片]('+url+')')
@@ -671,6 +699,12 @@ function setImage(key,url){
 async function upload(files,inline=false){
   if(!files.length)return
   const target=page,record=id,urls=[]
+  const noteBox=page==='note'&&$('#noteImages')
+  if(noteBox){
+    if(noteBox.ariaBusy==='true')return toast('正在上传配图')
+    if(files.length+noteSelection().length>9)return toast('最多 9 张配图，请减少选择数量')
+    noteBox.ariaBusy='true'
+  }
   const keep=(picker.open?$('#picker [name=keepFile]'):$('main [name=keepFile]'))?.checked??s.keepOriginal
   try{
     for(const file of files){
@@ -682,6 +716,15 @@ async function upload(files,inline=false){
     }
     toast('已上传 '+urls.length+' 张图片')
   }catch(err){toast(err.message)}
+  if(noteBox){
+    noteBox.ariaBusy='false'
+    if(!noteBox.isConnected||!urls.length)return
+    if(picker.open&&picker.dataset.key==='images'){
+      $('.gallery',picker).innerHTML=galleryItems(true)
+    }
+    syncSelection([...noteSelection(),...urls])
+    return changed()
+  }
   if(target!==page||id!==record)return
   if(inline&&urls.length){
     if(rich)urls.forEach(url=>rich.image(url))
@@ -812,7 +855,23 @@ async function act(el){
     }
     case 'choose':return choose(k)
     case 'clear':return setImage(k,'')
-    case 'pick':picker.close();return setImage(picker.dataset.key,k)
+    case 'moveimage':case 'removeimage':{
+      const urls=noteSelection()
+      const [url]=urls.splice(+k,1)
+      if(a==='moveimage')urls.splice(+k+Number(x),0,url)
+      syncSelection(urls)
+      return changed()
+    }
+    case 'pick':{
+      if(picker.dataset.key!=='images'){picker.close();return setImage(picker.dataset.key,k)}
+      if($('#noteImages').ariaBusy==='true')return toast('请等待配图上传完成')
+      const urls=noteSelection(),index=urls.indexOf(k)
+      if(index>=0)urls.splice(index,1)
+      else if(urls.length===9)return toast('最多 9 张配图')
+      else urls.push(k)
+      syncSelection(urls)
+      return changed()
+    }
     case 'close':picker.close();return
     case 'view':return imageInfo(k)
     case 'copy':await navigator.clipboard.writeText(location.origin+k);return toast('地址已复制')
@@ -881,7 +940,11 @@ document.addEventListener('keydown',ev=>{
 document.addEventListener('change',async ev=>{
   const t=ev.target
   if(t.type!=='file')return
-  if(t.id!=='mdfile')return upload(t.files)
+  if(t.id!=='mdfile'){
+    const files=[...t.files]
+    t.value=''
+    return upload(files)
+  }
   const file=t.files[0]
   t.value=''
   if(!file)return

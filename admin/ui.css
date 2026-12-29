@@ -40,6 +40,8 @@ main{max-width:1370px;margin:auto;padding:30px clamp(22px,3vw,48px) 60px}
 .welcome h1{font-size:26px;overflow-wrap:anywhere;max-width:65%}
 .welcome p{margin:6px 0 21px;color:#436388;letter-spacing:.02em}
 .welcome button{padding:8px 20px}
+.welcome .inline{flex-wrap:wrap}
+@media(max-width:420px){.welcome button{padding:7px 11px}}
 .stats,.dash,.twocol,.editor,.form.two,.quick,.gallery{display:grid;gap:21px}
 .stats{grid-template-columns:repeat(4,1fr);margin:22px 0}
 .stats button,.card,.gallery>div{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 3px 9px #334b7004}
@@ -269,6 +271,14 @@ main:has(.editor)>.top .inline button{transition:background .15s,color .15s}
 .upload-settings .switch{gap:15px}
 .upload-settings small{min-width:200px;flex:1}
 .thumb{position:relative}
+#picker[data-key="images"] .top{position:sticky;top:-24px;z-index:1;background:white;padding-block:12px}
+#picker .thumb[aria-pressed=true]{outline:3px solid var(--blue);outline-offset:-3px}
+#picker .thumb[aria-pressed=true]:after{content:attr(data-order);position:absolute;top:8px;right:8px;background:var(--blue);color:white;border-radius:50%;width:26px;line-height:26px}
+#noteImages .cardhead{margin-bottom:10px}
+.note-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(102px,1fr));gap:9px}
+.note-grid>div{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:6px}
+.note-grid img{width:100%;aspect-ratio:1;display:block;object-fit:cover}
+.note-grid>div>div{display:flex;justify-content:center}
 .thumb .badge{position:absolute;top:8px;left:8px;box-shadow:0 1px 4px #0b2b5610}
 .media-view{width:100%;height:auto;max-height:60vh;object-fit:contain;border-radius:10px}
 .media-view+div :is(dl,.inline,.source-download){margin-block:15px}

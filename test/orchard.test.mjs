@@ -54,7 +54,7 @@ test('guestbook button is in the header outside the collapsible menu when enable
     assert.equal(limit,3)
     return [{id:4,slug:'@guestbook',created:'2026-12-17T09:00',author:'<访客>',body:'<script>hi</script>',ip:'192.0.2.9'}]
   })
-  assert.match(html,/id="articles"[\s\S]*class="updates"[\s\S]*guestbook-card[\s\S]*href="\/comments"/)
+  assert.match(html,/class="updates"[\s\S]*id="articles"[\s\S]*guestbook-card[\s\S]*href="\/comments"/)
   assert.match(html,/&lt;访客&gt;[\s\S]*&lt;script&gt;hi/)
   assert.doesNotMatch(html,/192\.0\.2\.9|<script>hi/)
   data.settings.guestbook=false

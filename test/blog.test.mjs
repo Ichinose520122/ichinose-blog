@@ -106,6 +106,36 @@ test('recent updates merge articles with older notes regardless of the feed limi
   assert.match(updates(),/article-0[\s\S]*old-note[\s\S]*article-1/)
 })
 
+test('a public note leads the homepage even when newer articles fill the timeline',()=>{
+  const data=structuredClone(initial)
+  data.settings.updateLimit=1
+  const first={id:'a',publishAt:'2019-02-01T00:00',body:'<日常>',image:'/assets/music.webp',hidden:false,repo:'fiora'}
+  data.notes=[first,{...first,id:'b',body:'不可见',hidden:true,publishAt:'2020-03-01T00:00'}]
+  validate(data)
+  assert.deepEqual(first.images,['/assets/music.webp'])
+  const html=render('/',data)
+  assert.match(html,/id="n-a"[\s\S]*&lt;日常&gt;[\s\S]*note-pictures[\s\S]*note-project[\s\S]*class="updates"[\s\S]*id="articles"/)
+  assert.doesNotMatch(html,/不可见/)
+  data.settings.showUpdates=false
+  assert.doesNotMatch(render('/',data),/class="moment"|class="updates"/)
+  assert.match(render('/notes',data),/id="n-a"/)
+})
+test('note galleries validate all images and load only three thumbnails on the homepage',()=>{
+  const data=structuredClone(initial)
+  const images=Array.from({length:9},(_,i)=>'/media/'+String(i).padStart(36,'0'))
+  const n={id:'gallery',publishAt:'2020-02-01T00:00',body:'九张',images,repo:'',hidden:false}
+  data.notes=[n]
+  validate(data,()=>true)
+  for(const [path,count] of [['/',3],['/notes',9]]){
+    const html=render(path,data)
+    assert.equal(html.match(/variant=thumb/g).length,count)
+    assert.equal(html.match(/href="\/media\//g).length,9)
+  }
+  for(const invalid of [[...images,'/assets/music.webp'],[images[0],images[0]],['/assets/gallery.webp','bad-url'],{}]){
+    n.images=invalid
+    assert.throws(()=>validate(data,()=>true))
+  }
+})
 test('archive groups by year and month, preserves tags and omits empty dates',()=>{
   const data=structuredClone(initial)
   data.posts[0].tags='阅读，书签'

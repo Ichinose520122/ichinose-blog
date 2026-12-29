@@ -197,6 +197,29 @@ test('hidden notes, legacy cover references, settings and shared assets handle p
   assert.equal((await get(path)).status,404)
 })
 
+test('all note attachments share publication and withdrawal rules',async t=>{
+  const {api,get}=await session(t)
+  const source=await fixture()
+  const path='/media/'+(await api('upload',source)).id
+  const {data,rev}=await api('state')
+  const n={id:'photos',body:'九宫格',images:['/assets/gallery.webp',path],hidden:false,publishAt:'2099-01-01T00:00',repo:''}
+  data.notes=[n]
+  let version=rev
+  async function check(status){
+    const result=await api('save',{data,rev:version})
+    version=result.rev
+    assert.equal(result.media[0].refs.length,1)
+    for(const variant of ['','?variant=thumb'])assert.equal((await get(path+variant)).status,status)
+  }
+  await check(404)
+  n.publishAt='2020-01-01T00:00'
+  await check(200)
+  n.hidden=true
+  await check(404)
+  n.hidden=false
+  data.settings.showNotes=false
+  await check(404)
+})
 test('public counts exclude logged-in editors and honor the statistics switch',async t=>{
   const {api,send,get,owner}=await session(t)
   const {data,rev}=await api('state')

@@ -327,6 +327,33 @@ test('page probes and legacy request totals stay separate from confirmed visits'
   assert.deepEqual(stats.projects,[{repo,n:1}])
 })
 
+test('unique visitors require an accepted view and are shared across article and home visits',async t=>{
+  const {api,send,get,owner}=await session(t)
+  const {data,rev}=await api('state')
+  const token=async path=>(await (await get(path)).text()).match(/data-view="([^"]+)"/)[1]
+  const confirm=async (token,visitor,cookie)=>assert.ok((await send('page-view',{token,visitor},cookie)).ok)
+  const a='1'.repeat(32),b='2'.repeat(32),c='3'.repeat(32)
+  await confirm('invalid',a)
+  await confirm(await token('/'),c,owner)
+  const first=await token('/')
+  assert.equal((await api('state')).stats.todayVisitors,0)
+  await confirm(first,a)
+  await confirm(first,b)
+  await confirm(await token('/'+data.posts[0].slug+'.html'),a)
+  assert.equal((await api('state')).stats.todayVisitors,1)
+  await confirm(await token('/notes'),b)
+  const pending=await token('/')
+  data.settings.stats=false
+  await api('save',{data,rev})
+  await confirm(pending,c)
+  const {stats}=await api('state')
+  assert.equal(stats.views,3)
+  assert.equal(stats.visitorDays,2)
+  assert.equal(stats.daily[0].visitors,2)
+  assert.equal(stats.articles[0].n,1)
+  assert.ok(!JSON.stringify(stats).includes(a))
+})
+
 test('article withdrawal cancels pending views and URL changes retain counted reads',async t=>{
   const {api,send,get}=await session(t)
   const {data,rev}=await api('state')

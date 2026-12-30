@@ -144,8 +144,7 @@ function info(){
   const comments=all('SELECT c.*,r.body AS reply FROM comments c LEFT JOIN replies r USING(id) ORDER BY c.id DESC')
   return {...state,postVersions:Object.fromEntries(state.data.posts.map(p=>[p.slug,postVersion(p)])),now:nowCN(),media:media.list(),
     comments,commentBlocks:commentsGuard.blocks(comments),buffers:all('SELECT * FROM buffers ORDER BY updated DESC').map(x=>({...x,body:JSON.parse(x.body)})),
-    stats:{views:get('SELECT sum(n) AS n FROM engaged_views').n||0,today:get('SELECT n FROM engaged_views WHERE day=?',nowCN().slice(0,10))?.n||0,
-      daily:all('SELECT day,n FROM engaged_views WHERE day>=? ORDER BY day',new Date(Date.now()+28800000-29*86400000).toISOString().slice(0,10)),
+    stats:{...views.summary(),
       articles:all('SELECT slug,n FROM engaged_articles ORDER BY n DESC'),
       legacyViews:get('SELECT sum(n) AS n FROM views').n||0,
       legacyArticles:all('SELECT slug,n FROM article_views ORDER BY n DESC'),
@@ -212,10 +211,10 @@ async function handle(req,res){
   if(route.startsWith('/api/')){
     if(route==='/api/page-view'&&write){
       throttle('page-view'+ip,90)
-      const {token}=parse(await body(req,512))
+      const {token,visitor}=parse(await body(req,512))
       const {data}=read()
       views.record(token,data.settings.stats&&!logged()&&!isProbe(req.headers),
-        slug=>data.posts.some(p=>p.slug===slug&&live(p)&&(!p.locked||canOpen(slug))))
+        slug=>data.posts.some(p=>p.slug===slug&&live(p)&&(!p.locked||canOpen(slug))),visitor)
       return ok()
     }
     if(route==='/api/note-like'&&write){

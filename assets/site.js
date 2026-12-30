@@ -1,4 +1,16 @@
 const root = document.documentElement
+function dailyVisitor(day){
+  // Only share an anonymous key between tabs after a confirmed page view.
+  try{
+    const key='ringo:daily-visitor'
+    const [date,id]=(localStorage.getItem(key)||'').split(':')
+    if(date===day&&/^[0-9a-f]{32}$/.test(id))return id
+    const bytes=crypto.getRandomValues(new Uint8Array(16))
+    const visitor=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+    localStorage.setItem(key,day+':'+visitor)
+    return visitor
+  }catch{return undefined}
+}
 function trackView(token){
   const query=new URLSearchParams(location.search)
   const path=location.pathname==='/index.html'?'/':location.pathname
@@ -12,13 +24,16 @@ function trackView(token){
     if(!event&&!document.hasFocus())return
     events.abort()
     clearTimeout(timer)
+    const now=Date.now()
+    const day=time=>new Date(time+28800000).toISOString().slice(0,10)
+    const today=day(now)
     try{
-      const now=Date.now()
-      if(now-Number(sessionStorage.getItem(key))<30000)return
+      const last=Number(sessionStorage.getItem(key))
+      if(now-last<30000&&now>=last&&day(last)===today)return
       sessionStorage.setItem(key,String(now))
     }catch{}
     fetch('/api/page-view',{method:'POST',keepalive:true,headers:{'X-Ringo':'1','Content-Type':'application/json'},
-      body:JSON.stringify({token})}).catch(()=>{})
+      body:JSON.stringify({token,visitor:dailyVisitor(today)})}).catch(()=>{})
   }
   function schedule(){
     clearTimeout(timer)

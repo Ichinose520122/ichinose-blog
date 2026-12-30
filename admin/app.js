@@ -101,16 +101,27 @@ function go(next,key='',tab='',recovery=null){
 }
 function dashboard(){
   const days=Array.from({length:30},(_,n)=>new Date(Date.parse(S.now.slice(0,10))-(29-n)*86400000).toISOString().slice(0,10))
-  const counts=days.map(day=>S.stats.daily.find(row=>row.day===day)?.n||0)
+  const {daily,views,visitorsSince,visitorDays}=S.stats
+  const counts=days.map(day=>daily.find(row=>row.day===day)?.n||0)
+  const visitors=days.map(day=>day<visitorsSince?null:daily.find(row=>row.day===day)?.visitors||0)
   const high=Math.max(1,...counts),pending=S.comments.filter(c=>!c.approved).length
-  const summary=[['今天',counts.at(-1)],['昨天',counts.at(-2)],['近 30 天',counts.reduce((a,b)=>a+b,0)],['累计',S.stats.views]]
-  return `<div class="dash"><div>${panel('有效浏览趋势',`<div class="numbers">${summary.map(([t,n])=>`<span>${t}<b>${n.toLocaleString()}</b></span>`).join('')}</div>
-    <div class="trend">${days.map((day,n)=>`<span tabindex="0" aria-label="${day} · ${counts[n]} 次" ${counts[n]?'':'class="zero"'} style="--h:${Math.round(100*counts[n]/high)}%"></span>`).join('')}</div>
+  function metric(label,values,total,unit,cls){
+    const summary=[values.at(-1),values.at(-2),values.reduce((sum,n)=>sum+(n||0),0),total]
+    return `<tr class="${cls}"><th scope="row">${label}</th>${summary.map((n,i)=>
+      `<td>${n===null?'—':n.toLocaleString()+`<small>${unit==='人'&&i>=2?'人次':unit}</small>`}</td>`).join('')}</tr>`
+  }
+  const bar=(value,cls)=>`<i class="${cls}${value?'':' zero'}" style="height:${100*value/high}%"></i>`
+  return `<div class="dash"><div>${panel('访问趋势',`<table class="visit-summary" aria-label="访客数及有效浏览量">
+    <thead><tr><th>指标</th><th>今天</th><th>昨天</th><th>近 30 天</th><th>累计</th></tr></thead>
+    <tbody>${metric('独立访客',visitors,visitorDays,'人','uv')}${metric('有效浏览',counts,views,'次','pv')}</tbody></table>
+    <div class="trend">${days.map((day,n)=>`<span tabindex="0" aria-label="${day} · 访客 ${visitors[n]??'—'} · 浏览 ${counts[n]}">
+      ${bar(visitors[n],'uv')}${bar(counts[n],'pv')}</span>`).join('')}</div>
     <div class="foot"><small>${days[0]}</small><small>${days.at(-1)}</small></div>
-    <small>前台连续停留 5 秒或主动操作计一次。同一标签页 30 秒内重复浏览同一页只算一次。已登录管理员不计入。</small>
+    <small>访客自 ${visitorsSince} 起统计，同一浏览器每天计 1 人。跨天按每日人数相加，统计前的日期显示“—”。</small>
+    <small>前台停留 5 秒或主动操作计一次浏览。同一标签页 30 秒内重复浏览同一页只算一次。已登录管理员不计入。</small>
     ${S.stats.legacyViews?`<details class="legacy-views"><summary>旧版记录 · ${S.stats.legacyViews.toLocaleString()} 次页面请求</summary>
       <small>旧版按请求计数，可能包含自动探测，已与有效浏览分开。以下为旧版文章请求数。</small>
-      ${S.stats.legacyArticles.map(row=>`<div class="measure"><span>${e(d.posts.find(p=>p.slug===row.slug)?.title||row.slug)}</span><b>${row.n}</b></div>`).join('')}</details>`:''}`,`<small>${s.stats?'最近 30 天 · 次':'统计已关闭'}</small>`)}</div>
+      ${S.stats.legacyArticles.map(row=>`<div class="measure"><span>${e(d.posts.find(p=>p.slug===row.slug)?.title||row.slug)}</span><b>${row.n}</b></div>`).join('')}</details>`:''}`,`<small>${s.stats?'最近 30 天 · 北京时间':'统计已关闭'}</small>`)}</div>
     <div>${panel('待办与存储',`<div class="worklinks">${btn('go:comments','待审留言　'+pending,'MessageCircle')}${btn('go:posts:scheduled','定时文章　'+d.posts.filter(p=>state(p)==='scheduled').length,'CalendarClock')}${btn('go:media','图片占用　'+size(S.media.reduce((n,m)=>n+m.size,0)),'Images')}${btn('go:profile','更新个人近况','Activity')}</div>`)}</div></div>`
 }
 function rankings(){
@@ -128,7 +139,7 @@ function home(){
   <div class="stats">${cards.map(([title,n,icon,r,c])=>`<button data-act="go:${r}"><span class="tile ${c}">${i(icon,23)}</span><span>${title}<b>${n}</b></span>${i('ChevronRight',16)}</button>`).join('')}</div>
   ${dashboard()}<div class="dash"><div>${panel('近期文章',postList(d.posts.filter(p=>p.status!=='trash').slice().sort((a,b)=>b.publishAt.localeCompare(a.publishAt)).slice(0,5),true),btn('go:posts','全部文章','ArrowRight','plain reverse'))}
   ${recoveryList()}${S.buffers.length?buffers():''}</div><div>${panel('快捷操作',`<div class="quick">${[['new','写文章','PenLine'],['go:media','上传图片','ImagePlus'],['addproject','添加项目','Blocks'],['go:style','调整外观','Palette'],['go:projects:urls','项目网址','Globe'],['go:note','发碎碎念','MessageCircle']].map(v=>btn(...v)).join('')}</div>`)}
-  ${panel('站点概况',`<dl><dt>今日浏览</dt><dd>${S.stats.today}</dd><dt>累计浏览</dt><dd>${S.stats.views}</dd><dt>待审留言</dt><dd>${S.comments.filter(c=>!c.approved).length}</dd><dt>最近备份</dt><dd>${S.stats.backups[0]?.slice(7,17)||'暂无'}</dd></dl>`,mini('reload','RefreshCw','刷新'))}</div></div>${rankings()}`
+  ${panel('站点概况',`<dl><dt>今日独立访客</dt><dd>${S.stats.todayVisitors} 人</dd><dt>今日浏览</dt><dd>${S.stats.today} 次</dd><dt>累计浏览</dt><dd>${S.stats.views} 次</dd><dt>待审留言</dt><dd>${S.comments.filter(c=>!c.approved).length}</dd><dt>最近备份</dt><dd>${S.stats.backups[0]?.slice(7,17)||'暂无'}</dd></dl>`,mini('reload','RefreshCw','刷新'))}</div></div>${rankings()}`
 }
 function postList(list,simple=false){
   return list.map(p=>`<div class="row" data-text="${e([p.title,p.category,p.tags,p.slug].join(' '))}" data-state="${state(p)}">

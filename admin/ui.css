@@ -288,7 +288,7 @@ main:has(.editor)>.top .inline button{transition:background .15s,color .15s}
 .clean-list img{width:92px;height:58px;object-fit:cover;border-radius:8px}
 .clean-list input{width:18px;min-height:18px;flex:none;accent-color:var(--blue)}
 button.danger{color:white;background:#b63440}
-.numbers,.trend,.worklinks{display:flex;gap:10px}
+.trend,.worklinks{display:flex;gap:10px}
 .legacy-views{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
 .legacy-views summary{cursor:pointer;color:var(--muted);font-size:13px}
 .legacy-views[open] summary{margin-bottom:8px}
@@ -297,11 +297,21 @@ button.danger{color:white;background:#b63440}
 .mood-tags button{border-radius:20px;min-height:36px;padding:5px 12px;font-size:14px}
 .mood-tags button,.mood-picker input{font-family:"Segoe UI","PingFang SC","Microsoft YaHei","Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 .mood-tags button[aria-pressed=true]{border-color:var(--blue);background:var(--soft);color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
-.numbers{display:grid;grid-template-columns:repeat(4,1fr);color:var(--muted);font-size:13px}
-.numbers b{display:block;font-size:22px;color:#273852}
+.visit-summary{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+.visit-summary th,.visit-summary td{padding:5px 0;text-align:right}
+.visit-summary th{font-size:13px;font-weight:500;white-space:nowrap}
+.visit-summary th:first-child{text-align:left;width:86px}
+.visit-summary thead{color:var(--muted)}
+.visit-summary tbody tr{border-top:1px solid var(--line)}
+.visit-summary td{font-size:20px;font-weight:600;overflow-wrap:anywhere}
+.visit-summary small{display:inline;font-weight:400;margin-left:4px}
+.uv{--series:#14aa8a}.pv{--series:#478df0}
+.visit-summary tbody th:before{content:'';display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--series);margin-right:7px}
 .trend{height:83px;gap:5px;margin:17px 0 10px;align-items:flex-end;background:repeating-linear-gradient(to bottom,var(--line) 0 1px,transparent 1px 50%)}
-.trend span{flex:1;background:linear-gradient(#5097f0,#8fcaff);height:max(4px,var(--h));position:relative;border-radius:5px 5px 0 0}
-.trend span.zero{background:var(--line);height:2px}
+.trend span{flex:1;display:flex;align-items:flex-end;gap:1px;position:relative;height:100%}
+.trend span i{flex:1;min-height:4px;background:var(--series);border-radius:4px 4px 0 0}
+.trend span i.zero{background:var(--line);min-height:2px}
+.trend span:is(:focus,:hover){background:#478df012}
 .trend+.foot{padding-top:8px;margin-bottom:8px}
 .trend span:is(:hover,:focus):after{content:attr(aria-label);position:absolute;left:50%;bottom:100%;transform:translate(-50%,-4px);white-space:nowrap;z-index:1;background:#18355c;color:white;padding:5px 10px;border-radius:7px}
 .trend span:nth-child(-n+6):is(:hover,:focus):after{transform:none;left:0}
@@ -336,7 +346,10 @@ button.danger{color:white;background:#b63440}
   .modes .tabs button{flex:1}
   .modes .inline{width:100%;justify-content:space-between;gap:2px}
   .modes .inline button{gap:4px}
-  .numbers b{font-size:19px}
+  .visit-summary th{font-size:12px}
+  .visit-summary th:first-child{width:68px}
+  .visit-summary td{font-size:16px}
+  .visit-summary small{display:block;font-size:11px;margin:0}
   .trend{gap:3px}
   .upload-settings small{flex-basis:100%}
   .gallery .badge{font-size:11px;padding:1px 6px}
